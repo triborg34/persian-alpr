@@ -1,0 +1,402 @@
+"""Persian ALPR — FastAPI backend."""
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+import os
+import time
+from contextlib import asynccontextmanager
+from typing import Any, List, Optional
+
+import cv2
+import numpy as np
+from fastapi import (
+    Body,
+    FastAPI,
+    File,
+    HTTPException,
+    Query,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from backend import db
+from backend.cameras import CameraManager, bus
+from engine import ALPREngine, parse_plate, pretty
+from engine.plate_format import decode_full
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+MODELS = os.environ.get("ALPR_MODELS", os.path.join(ROOT, "models"))
+DIST = os.path.join(ROOT, "frontend", "dist")
+API_KEY = os.environ.get("ALPR_API_KEY", "").strip()
+
+engine: ALPREngine | None = None
+manager: CameraManager | None = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global engine, manager
+    engine = ALPREngine(
+        MODELS,
+        det_conf=float(os.environ.get("ALPR_DET_CONF", "0.35")),
+        ocr_conf=float(os.environ.get("ALPR_OCR_CONF", "0.45")),
+    )
+    manager = CameraManager(engine)
+    manager.start_all_enabled()
+    print(f"[alpr] engine ready, models={MODELS}, cameras={len(manager.workers)}")
+    yield
+    manager.stop_all()
+
+
+app = FastAPI(title="Persian ALPR", version="1.0.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
+)
+
+
+def guard(request_key: Optional[str]) -> None:
+    if API_KEY and request_key != API_KEY:
+        raise HTTPException(status_code=401, detail="invalid API key")
+
+
+# --------------------------------------------------------------------- models
+class CameraIn(BaseModel):
+    name: str
+    url: str
+    direction: str = "both"
+    fps_limit: float = 4.0
+    conf: float = 0.35
+    enabled: bool = True
+    always_on: bool = True
+
+
+class WatchIn(BaseModel):
+    plate: str
+    name: str = ""
+    list_type: str = "whitelist"
+    note: str = ""
+
+
+# --------------------------------------------------------------------- health
+@app.get("/api/health")
+def health() -> dict:
+    return {
+        "ok": True,
+        "engine": engine is not None,
+        "cameras_running": len(manager.workers) if manager else 0,
+        "auth": bool(API_KEY),
+        "models_dir": MODELS,
+        "ts": db.now_iso(),
+    }
+
+
+# ------------------------------------------------------------------- recognize
+def _det_to_payload(d, ms: float) -> dict:
+    return {
+        "plate": d.plate,
+        "plate_display": d.display,
+        "part1": d.parsed.get("part1"),
+        "letter": d.parsed.get("letter"),
+        "part2": d.parsed.get("part2"),
+        "region": d.parsed.get("region"),
+        "province": d.parsed.get("province"),
+        "usage": d.parsed.get("usage"),
+        "valid": bool(d.parsed.get("valid")),
+        "det_conf": d.det_conf,
+        "ocr_conf": d.ocr_conf,
+        "bbox": list(d.bbox),
+        "latency_ms": ms,
+    }
+
+
+@app.post("/api/recognize")
+async def recognize(file: UploadFile = File(...), save: bool = Query(default=False)) -> dict:
+    if engine is None:
+        raise HTTPException(503, "engine not ready")
+    raw = await file.read()
+    arr = np.frombuffer(raw, np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if img is None:
+        raise HTTPException(400, "not a valid image")
+    dets, ms = engine.process_frame(img)
+    payload = [_det_to_payload(d, ms) for d in dets]
+    if save:
+        for d in dets:
+            if not d.parsed.get("valid"):
+                continue
+            name = f"{db.now_iso().replace(':','-').replace('T','_')}_{d.plate}_upload.jpg"
+            try:
+                cv2.imwrite(os.path.join(db.SNAPSHOT_DIR, name), d.crop)
+            except Exception:
+                name = None
+            db.add_detection(
+                {
+                    "ts": db.now_iso(),
+                    "camera_id": None,
+                    "camera_name": "بارگذاری تصویر",
+                    "plate": d.plate,
+                    "plate_display": d.display,
+                    "part1": d.parsed.get("part1"),
+                    "letter": d.parsed.get("letter"),
+                    "part2": d.parsed.get("part2"),
+                    "region": d.parsed.get("region"),
+                    "province": d.parsed.get("province"),
+                    "usage": d.parsed.get("usage"),
+                    "det_conf": d.det_conf,
+                    "ocr_conf": d.ocr_conf,
+                    "direction": None,
+                    "snapshot": name,
+                    "list_match": db.match_watch(d.plate),
+                }
+            )
+    return {"count": len(payload), "latency_ms": ms, "detections": payload}
+
+
+@app.post("/api/recognize/annotated")
+async def recognize_annotated(file: UploadFile = File(...)) -> Response:
+    if engine is None:
+        raise HTTPException(503, "engine not ready")
+    from engine import annotate
+
+    arr = np.frombuffer(await file.read(), np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if img is None:
+        raise HTTPException(400, "not a valid image")
+    dets, _ = engine.process_frame(img)
+    ok, buf = cv2.imencode(".jpg", annotate(img, dets), [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+    return Response(buf.tobytes(), media_type="image/jpeg", headers={"X-Plates": str(len(dets))})
+
+
+# -------------------------------------------------------------------- cameras
+@app.get("/api/cameras")
+def get_cameras() -> List[dict]:
+    out = []
+    for c in db.list_cameras():
+        st = manager.by_camera(int(c["id"])) if manager else None
+        c["state"] = st.snapshot_state() if st else {"status": "stopped", "frames_read": 0, "plates_read": 0}
+        out.append(c)
+    return out
+
+
+@app.post("/api/cameras")
+def create_camera(cam: CameraIn) -> dict:
+    cid = db.add_camera(cam.name, cam.url, cam.direction, cam.fps_limit, cam.conf)
+    db.update_camera(cid, enabled=cam.enabled, always_on=cam.always_on)
+    row = db.get_camera(cid)
+    if manager and cam.enabled:
+        manager.start(row)
+    return row or {}
+
+
+@app.put("/api/cameras/{cid}")
+def put_camera(cid: int, cam: CameraIn) -> dict:
+    if not db.get_camera(cid):
+        raise HTTPException(404, "camera not found")
+    db.update_camera(
+        cid,
+        name=cam.name,
+        url=cam.url,
+        direction=cam.direction,
+        fps_limit=cam.fps_limit,
+        conf=cam.conf,
+        enabled=cam.enabled,
+        always_on=cam.always_on,
+    )
+    row = db.get_camera(cid)
+    if manager:
+        manager.stop(cid)
+        if cam.enabled:
+            manager.start(row)
+    return row or {}
+
+
+@app.delete("/api/cameras/{cid}")
+def remove_camera(cid: int) -> dict:
+    if manager:
+        manager.stop(cid)
+    db.delete_camera(cid)
+    return {"deleted": cid}
+
+
+@app.post("/api/cameras/{cid}/start")
+def start_camera(cid: int) -> dict:
+    row = db.get_camera(cid)
+    if not row:
+        raise HTTPException(404, "camera not found")
+    if manager:
+        manager.start(row)
+    return {"started": cid}
+
+
+@app.post("/api/cameras/{cid}/stop")
+def stop_camera(cid: int) -> dict:
+    if manager:
+        manager.stop(cid)
+    return {"stopped": cid}
+
+
+def _mjpeg(cid: int):
+    boundary = b"--frame\r\n"
+    while True:
+        w = manager.by_camera(cid) if manager else None
+        if w is None:
+            time.sleep(0.5)
+            yield boundary + b"Content-Type: image/jpeg\r\n\r\n" + _placeholder() + b"\r\n"
+            continue
+        with w.preview_lock:
+            buf = w.preview
+        if buf is None:
+            time.sleep(0.25)
+            continue
+        yield boundary + b"Content-Type: image/jpeg\r\nContent-Length: " + str(len(buf)).encode() + b"\r\n\r\n" + buf + b"\r\n"
+
+
+def _placeholder() -> bytes:
+    img = np.full((360, 640, 3), 18, np.uint8)
+    cv2.putText(img, "no signal", (250, 185), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (90, 90, 90), 2)
+    return cv2.imencode(".jpg", img)[1].tobytes()
+
+
+@app.get("/api/preview/{cid}")
+def preview(cid: int) -> StreamingResponse:
+    return StreamingResponse(_mjpeg(cid), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.get("/api/preview/{cid}/frame")
+def preview_frame(cid: int) -> Response:
+    w = manager.by_camera(cid) if manager else None
+    buf = None
+    if w:
+        with w.preview_lock:
+            buf = w.preview
+    return Response(buf or _placeholder(), media_type="image/jpeg")
+
+
+# ----------------------------------------------------------------- detections
+@app.get("/api/detections")
+def detections(
+    plate: str | None = None,
+    camera_id: int | None = None,
+    province: str | None = None,
+    list_match: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict:
+    items = db.query_detections(
+        plate, camera_id, province, list_match, date_from, date_to, min(limit, 500), offset
+    )
+    return {"count": len(items), "items": items}
+
+
+@app.get("/api/detections/export.csv")
+def export_csv(
+    plate: str | None = None,
+    camera_id: int | None = None,
+    list_match: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> Response:
+    items = db.query_detections(plate, camera_id, None, list_match, date_from, date_to, 100000, 0)
+    buf = io.StringIO()
+    cols = [
+        "id", "ts", "camera_name", "plate", "plate_display", "province", "usage",
+        "direction", "det_conf", "ocr_conf", "list_match",
+    ]
+    w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+    w.writeheader()
+    for it in items:
+        w.writerow(it)
+    return Response(
+        "\ufeff" + buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=detections.csv"},
+    )
+
+
+@app.get("/api/snapshots/{name}")
+def snapshot(name: str) -> FileResponse:
+    safe = os.path.basename(name)
+    path = os.path.join(db.SNAPSHOT_DIR, safe)
+    if not os.path.exists(path):
+        raise HTTPException(404, "no snapshot")
+    return FileResponse(path, media_type="image/jpeg")
+
+
+@app.get("/api/stats")
+def get_stats() -> dict:
+    return db.stats()
+
+
+# ------------------------------------------------------------------ watchlist
+@app.get("/api/watchlist")
+def get_watchlist() -> List[dict]:
+    return db.list_watchlist()
+
+
+@app.post("/api/watchlist")
+def post_watch(w: WatchIn) -> dict:
+    parsed = decode_full(parse_plate(w.plate))
+    if not w.plate.strip():
+        raise HTTPException(400, "plate required")
+    wid = db.add_watch(w.plate.strip(), w.name, w.list_type, w.note)
+    return {"id": wid, "parsed": parsed}
+
+
+@app.delete("/api/watchlist/{wid}")
+def del_watch(wid: int) -> dict:
+    db.delete_watch(wid)
+    return {"deleted": wid}
+
+
+# ------------------------------------------------------------------ websocket
+@app.websocket("/api/ws")
+async def ws(websocket: WebSocket):
+    await websocket.accept()
+    q: asyncio.Queue = asyncio.Queue(maxsize=200)
+    loop = asyncio.get_running_loop()
+    bus.subscribe(loop, q)
+    try:
+        while True:
+            item = await q.get()
+            await websocket.send_json(item)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        bus.unsubscribe(loop, q)
+
+
+# --------------------------------------------------------------- static files
+if os.path.isdir(DIST):
+    assets = os.path.join(DIST, "assets")
+    if os.path.isdir(assets):
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+    @app.get("/{full_path:path}")
+    def spa(full_path: str) -> Response:
+        """Serve the built SPA; unknown paths fall back to index.html (client routing)."""
+        if full_path.startswith("api/"):
+            raise HTTPException(404, "not found")
+        candidate = os.path.join(DIST, os.path.normpath(full_path))
+        if full_path and os.path.isfile(candidate) and candidate.startswith(DIST):
+            return FileResponse(candidate)
+        return FileResponse(os.path.join(DIST, "index.html"))
+
+else:
+
+    @app.get("/")
+    def index() -> JSONResponse:
+        return JSONResponse(
+            {
+                "message": "UI not built. Run: cd frontend && npm install && npm run build",
+                "api": "/api/health",
+            }
+        )

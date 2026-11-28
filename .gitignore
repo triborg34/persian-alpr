@@ -1,0 +1,28 @@
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# node / frontend build
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# model weights (fetched by scripts/fetch_models.py)
+models/*.onnx
+models/*.labels.json
+models/.cache/
+
+# runtime data / private footage
+data/alpr.db
+data/alpr.db-*
+data/snapshots/
+data/*.mp4
+
+# local dev scratch
+shots/
+tools/dev/
+shot.mjs
+.env

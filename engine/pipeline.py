@@ -1,0 +1,137 @@
+"""End-to-end ALPR pipeline: detect plates -> enhance -> read -> decode."""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import List, Optional
+
+import cv2
+import numpy as np
+
+from .detector import PlateBox, PlateDetector
+from .plate_format import decode_full
+from .reader import PlateReader, parse_plate, pretty, to_persian_digits
+
+
+@dataclass
+class PlateDetection:
+    plate: str            # compact normalised text, e.g. "81و63813"
+    display: str          # human readable "81 و 638 - ایران 13"
+    parsed: dict          # part1/letter/part2/region/province/usage
+    det_conf: float
+    ocr_conf: float
+    bbox: tuple[int, int, int, int]
+    crop: np.ndarray = field(repr=False)
+    text: str = ""        # convenience = plate
+
+    @property
+    def score(self) -> float:
+        return round(0.5 * self.det_conf + 0.5 * self.ocr_conf, 4)
+
+
+class ALPREngine:
+    """Reusable engine (one per process); thread-safe for concurrent reads."""
+
+    def __init__(
+        self,
+        model_dir: str,
+        det_conf: float = 0.35,
+        ocr_conf: float = 0.45,
+        threads: int = 0,
+    ):
+        self.detector = PlateDetector(
+            f"{model_dir}/plate_yolo.onnx",
+            fallback_path=f"{model_dir}/plate_yolo_fallback.onnx",
+            threads=threads,
+        )
+        self.reader = PlateReader(
+            f"{model_dir}/ocr_crnn.onnx", f"{model_dir}/ocr_crnn.labels.json", threads=threads
+        )
+        self.det_conf = det_conf
+        self.ocr_conf = ocr_conf
+
+    def process_frame(self, frame: np.ndarray, max_plates: int = 8) -> tuple[List[PlateDetection], float]:
+        t0 = time.perf_counter()
+        out: List[PlateDetection] = []
+        for box in self.detector.detect(frame, self.det_conf)[:max_plates]:
+            crop = box.crop(frame)
+            if crop.size == 0:
+                continue
+            rd = self.reader.read_best(crop, self.ocr_conf)
+            if not rd.text or rd.confidence < self.ocr_conf:
+                continue
+            parsed = decode_full(parse_plate(rd.text))
+            out.append(
+                PlateDetection(
+                    plate=rd.text,
+                    display=pretty(parsed),
+                    parsed=parsed,
+                    det_conf=round(box.conf, 4),
+                    ocr_conf=round(rd.confidence, 4),
+                    bbox=(box.x1, box.y1, box.x2, box.y2),
+                    crop=crop,
+                    text=rd.text,
+                )
+            )
+        return out, round((time.perf_counter() - t0) * 1000, 1)
+
+    def process_image(self, bgr: np.ndarray) -> tuple[List[PlateDetection], float]:
+        return self.process_frame(bgr)
+
+
+def _persian_label(frame: np.ndarray, text: str, x: int, y: int, ok: bool) -> np.ndarray:
+    """Draw a Persian-capable label with PIL (OpenCV's fonts cannot shape Persian).
+
+    Falls back to OpenCV text when Pillow or the font is unavailable.
+    """
+    import os
+
+    font_path = os.environ.get(
+        "ALPR_LABEL_FONT", os.path.join(os.path.dirname(__file__), "..", "fonts", "Vazirmatn-Bold.ttf")
+    )
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+
+        if not os.path.exists(font_path):
+            raise FileNotFoundError(font_path)
+        size = max(14, int(frame.shape[0] / 42))
+        font = ImageFont.truetype(font_path, size)
+        pad = max(4, size // 4)
+        probe = Image.new("RGB", (10, 10))
+        tw, th = ImageDraw.Draw(probe).textbbox((0, 0), text, font=font)[2:]
+        tw, th = int(tw), int(th or size)
+
+        # Build a plate-style white badge with black Persian text.
+        badge = Image.new("RGB", (tw + pad * 2, th + pad * 2), (245, 247, 250))
+        d = ImageDraw.Draw(badge)
+        d.rectangle([0, 0, badge.width - 1, badge.height - 1], outline=(20, 26, 34), width=2)
+        d.text((pad, pad - th * 0.15), text, font=font, fill=(16, 20, 26))
+        badge = np.array(badge)
+
+        bx = max(0, min(x, frame.shape[1] - badge.shape[1]))
+        by = max(0, y - badge.shape[0])
+        if by + badge.shape[0] <= frame.shape[0] and badge.shape[1] <= frame.shape[1]:
+            frame[by : by + badge.shape[0], bx : bx + badge.shape[1]] = cv2.cvtColor(
+                badge, cv2.COLOR_RGB2BGR
+            )
+        return frame
+    except Exception:
+        (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
+        cv2.rectangle(frame, (x, y - th - 8), (x + tw + 8, y), (80, 200, 90), -1)
+        cv2.putText(frame, text, (x + 4, y - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (10, 20, 10), 2)
+        return frame
+
+
+def annotate(frame: np.ndarray, dets: List[PlateDetection]) -> np.ndarray:
+    vis = frame.copy()
+    for d in dets:
+        x1, y1, x2, y2 = d.bbox
+        ok = d.parsed.get("valid")
+        color = (80, 200, 90) if ok else (60, 170, 240)
+        cv2.rectangle(vis, (x1, y1), (x2, y2), color, 2)
+        p = d.parsed
+        label = " ".join(str(x) for x in [p.get("part1", ""), p.get("letter", ""), p.get("part2", "")]).strip()
+        if p.get("region"):
+            label = f"{label} - {p['region']}"
+        vis = _persian_label(vis, to_persian_digits(label or d.plate), x1, y1 - 3, ok)
+    return vis
