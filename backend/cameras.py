@@ -1,4 +1,4 @@
-"""Camera workers: consume RTSP/HTTP/webcam/file streams and run the ALPR engine."""
+"""Camera workers: pull the freshest RTSP frame and run the ALPR engine."""
 from __future__ import annotations
 
 import asyncio
@@ -10,11 +10,11 @@ from typing import Any, Dict, Optional, Set
 import cv2
 
 from backend import db
-from engine import ALPREngine, annotate
-
-os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|stimeout;8000000")
+from backend.grabber import FreshestFrame
+from engine import ALPREngine, annotate, imwrite_safe, safe_filename
 
 PREVIEW_W = 720
+FRAME_W = 1280  # stored full-frame snapshot width
 DEDUPE_S = float(os.environ.get("ALPR_DEDUPE_S", "45"))
 
 
@@ -65,79 +65,49 @@ class CameraWorker(threading.Thread):
         self.preview_lock = threading.Lock()
         self._recent: Dict[str, float] = {}
         self._interval = 1.0 / max(0.2, self.fps_limit)
-
-    # ------------------------------------------------------------------ source
-    def _open(self) -> Optional[cv2.VideoCapture]:
-        src: Any = self.url
-        if self.url.strip().isdigit():
-            src = int(self.url.strip())
-        cap = cv2.VideoCapture(src, cv2.CAP_FFMPEG) if not isinstance(src, int) else cv2.VideoCapture(src)
-        if not cap.isOpened():
-            cap.release()
-            return None
-        try:
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        except Exception:
-            pass
-        return cap
-
-    def _is_live(self) -> bool:
-        u = self.url.lower()
-        return u.startswith("rtsp") or u.startswith("http") or self.url.strip().isdigit()
+        self.grabber: Optional[FreshestFrame] = None
 
     # -------------------------------------------------------------------- run
     def run(self) -> None:
-        backoff = 2.0
+        self.status = "connecting"
+        self.grabber = FreshestFrame(self.url, name=f"grab-{self.sid}")
+        # wait for the first frame (or give up and report offline)
+        deadline = time.time() + float(os.environ.get("ALPR_CONNECT_TIMEOUT", "20"))
+        while time.time() < deadline and not self.stop_flag.is_set():
+            seq, frame = self.grabber.snapshot(wait=True, timeout=0.5)
+            if frame is not None:
+                break
+        if self.stop_flag.is_set():
+            self._shutdown()
+            return
+
+        self.status = "online"
+        last_processed_seq = -1
+        last_tick = 0.0
+
         while not self.stop_flag.is_set():
-            self.status = "connecting"
-            cap = self._open()
-            if cap is None:
-                self.status = "offline"
-                self.error = "cannot open stream"
-                self.stop_flag.wait(backoff)
-                backoff = min(backoff * 1.7, 20.0)
+            seq, frame = self.grabber.snapshot(wait=True, timeout=1.0)
+            if frame is None:
+                self.status = "reconnecting"
+                self.error = (self.grabber.status().get("error") if self.grabber else None) or "no frame"
+                time.sleep(0.2)
                 continue
+
             self.status = "online"
             self.error = None
-            backoff = 2.0
-            try:
-                self._loop_stream(cap)
-            except Exception as exc:  # keep the camera alive no matter what
-                self.error = str(exc)[:300]
-                self.status = "error"
-            finally:
-                cap.release()
-            if self.stop_flag.is_set():
-                break
-            if not self._is_live():
-                # file finished -> restart for demo loop
-                self.stop_flag.wait(1.0)
-
-    def _loop_stream(self, cap: cv2.VideoCapture) -> None:
-        last_proc = 0.0
-        while not self.stop_flag.is_set():
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                if not self._is_live():
-                    break
-                self.status = "reconnecting"
-                cap.release()
-                time.sleep(1.0)
-                new_cap = self._open()
-                if new_cap is None:
-                    self.status = "offline"
-                    return
-                cap = new_cap
-                self.status = "online"
+            now = time.time()
+            if now - last_tick < self._interval:
+                time.sleep(min(0.05, self._interval / 4))
                 continue
+            # skip work if the grabber did not actually produce a new frame
+            if seq == last_processed_seq:
+                time.sleep(0.02)
+                continue
+            last_tick = now
+            last_processed_seq = seq
 
             self.frames_read += 1
-            self.last_frame_ts = time.time()
-
-            now = time.time()
-            if now - last_proc < self._interval:
-                continue
-            last_proc = now
+            self.last_frame_ts = now
 
             dets, ms = self.engine.process_frame(frame, max_plates=6)
             vis = annotate(frame, dets) if dets else frame
@@ -146,12 +116,21 @@ class CameraWorker(threading.Thread):
             for d in dets:
                 if not d.parsed.get("valid"):
                     continue
-                prev = self._recent.get(d.plate, 0)
-                if now - prev < DEDUPE_S:
+                if now - self._recent.get(d.plate, 0) < DEDUPE_S:
                     continue
                 self._recent[d.plate] = now
                 self.plates_read += 1
-                self._store(d, ms)
+                self._store(d, ms, vis)
+
+        self.status = "stopped"
+        self._shutdown()
+
+    def _shutdown(self) -> None:
+        if self.grabber is not None:
+            try:
+                self.grabber.release()
+            except Exception:
+                pass
 
     # ------------------------------------------------------------- publishing
     def _publish_preview(self, vis) -> None:
@@ -163,14 +142,25 @@ class CameraWorker(threading.Thread):
             with self.preview_lock:
                 self.preview = buf.tobytes()
 
-    def _store(self, det, ms: float) -> None:
+    def _store(self, det, ms: float, vis) -> None:
+        """Persist the plate crop + the full annotated frame, both with
+        ASCII-only filenames (Persian names break cv2.imwrite on Windows)."""
         ts = db.now_iso()
-        name = f"{ts.replace(':', '-').replace('T', '_')}_{det.plate}_{self.sid}.jpg"
-        path = os.path.join(db.SNAPSHOT_DIR, name)
-        try:
-            cv2.imwrite(path, det.crop)
-        except Exception:
-            name = ""
+        stamp = ts.replace(":", "-").replace("T", "_")
+
+        crop_name = safe_filename(stamp, det.plate, f"cam{self.sid}", "plate")
+        if not imwrite_safe(os.path.join(db.SNAPSHOT_DIR, crop_name), det.crop, quality=90):
+            crop_name = None
+
+        # full frame, downscaled for storage but keeping the whole scene
+        frame_name = safe_filename(stamp, det.plate, f"cam{self.sid}", "frame")
+        full = vis
+        h, w = full.shape[:2]
+        if w > FRAME_W:
+            full = cv2.resize(full, (FRAME_W, int(h * FRAME_W / w)), interpolation=cv2.INTER_AREA)
+        if not imwrite_safe(os.path.join(db.SNAPSHOT_DIR, frame_name), full, quality=85):
+            frame_name = None
+
         match = db.match_watch(det.plate)
         payload = {
             "ts": ts,
@@ -187,9 +177,11 @@ class CameraWorker(threading.Thread):
             "det_conf": det.det_conf,
             "ocr_conf": det.ocr_conf,
             "direction": self.cam.get("direction", "both"),
-            "snapshot": name or None,
+            "snapshot": crop_name,
+            "frame_snapshot": frame_name,
             "list_match": match,
             "latency_ms": ms,
+            "bbox": str(list(det.bbox)),
         }
         try:
             payload["id"] = db.add_detection(payload)
@@ -199,6 +191,7 @@ class CameraWorker(threading.Thread):
 
     # ------------------------------------------------------------------ state
     def snapshot_state(self) -> Dict[str, Any]:
+        g = self.grabber.status() if self.grabber else {}
         return {
             "id": self.sid,
             "status": self.status,
@@ -206,6 +199,8 @@ class CameraWorker(threading.Thread):
             "frames_read": self.frames_read,
             "plates_read": self.plates_read,
             "last_frame_age_s": round(time.time() - self.last_frame_ts, 1) if self.last_frame_ts else None,
+            "grabber_frames": g.get("frames", 0),
+            "live": g.get("live", True),
         }
 
     def stop(self) -> None:
@@ -230,7 +225,7 @@ class CameraManager:
             w = self.workers.pop(cid, None)
         if w:
             w.stop()
-            w.join(timeout=3)
+            w.join(timeout=6)
 
     def stop_all(self) -> None:
         for cid in list(self.workers):

@@ -12,7 +12,8 @@ from typing import List
 
 import cv2
 import numpy as np
-import onnxruntime as ort
+
+from .ort_providers import make_session
 
 
 @dataclass
@@ -82,21 +83,21 @@ class PlateDetector:
         threads: int = 0,
     ):
         self.size = size
-        so = ort.SessionOptions()
-        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        if threads:
-            so.intra_op_num_threads = threads
-        self.sess = ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
+        self.primary_path = model_path
+        self.fallback_path = fallback_path
+        self.sess = make_session(model_path, threads)
         self.in_name = self.sess.get_inputs()[0].name
         self.fallback = None
         if fallback_path:
             try:
-                self.fallback = ort.InferenceSession(
-                    fallback_path, so, providers=["CPUExecutionProvider"]
-                )
+                self.fallback = make_session(fallback_path, threads)
                 self.fb_name = self.fallback.get_inputs()[0].name
             except Exception:
                 self.fallback = None
+
+    @property
+    def providers(self) -> list:
+        return list(self.sess.get_providers())
 
     def _run(self, sess, in_name: str, frame: np.ndarray, conf: float) -> List[PlateBox]:
         padded, scale, (dx, dy) = letterbox(frame, self.size)

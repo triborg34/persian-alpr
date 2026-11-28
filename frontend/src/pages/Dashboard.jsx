@@ -1,17 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, wsUrl, toFa, fmtTime } from '../api'
+import { api, wsUrl, toFa, fmtTime, plateParts } from '../api'
 
-export function PlateChip({ d, small }) {
-  const label =
-    d.part1 && d.letter
-      ? `${d.part1} ${d.letter} ${d.part2}`
-      : d.plate || d.plate_display || '—'
-  return (
-    <span className={'plate-chip' + (small ? ' dark' : '')}>
-      {toFa(label)}
-      {d.region ? <span style={{ color: '#647080', marginInlineStart: 6, fontSize: 11 }}>{toFa(d.region)}</span> : null}
+export function PlateChip({ d, small, link = true, big = false }) {
+  const { p1, letter, p2, region } = plateParts(d)
+  const chip = (
+    <span
+      className={'plate-chip' + (small ? ' dark' : '') + (big ? ' big' : '')}
+      title="مشاهده جزئیات پلاک"
+    >
+      <span className="pp-num">{p1}</span>
+      <span className="pp-letter">{letter}</span>
+      <span className="pp-num">{p2}</span>
+      {region && <span className="pp-region">{region}</span>}
     </span>
+  )
+  if (!link || !d.id) return chip
+  return (
+    <Link to={`/detection/${d.id}`} className="plate-link" onClick={(e) => e.stopPropagation()}>
+      {chip}
+    </Link>
   )
 }
 
@@ -152,7 +160,7 @@ export default function Dashboard() {
           </thead>
           <tbody>
             {recent.map((d) => (
-              <tr key={d.id}>
+              <tr key={d.id} onClick={() => (window.location.href = `/detection/${d.id}`)} style={{ cursor: 'pointer' }}>
                 <td>
                   {d.snapshot ? (
                     <img className="thumb" src={api.snapshotUrl(d.snapshot)} alt="" />
@@ -190,7 +198,12 @@ export default function Dashboard() {
         <div className="feed">
           {feed.length === 0 && <div className="empty">با عبور خودرو از دوربین، پلاک‌ها همین‌جا ظاهر می‌شوند</div>}
           {feed.map((d, i) => (
-            <div className="feed-item" key={d.id ?? i}>
+            <div
+              className="feed-item"
+              key={d.id ?? i}
+              onClick={() => d.id && (window.location.href = `/detection/${d.id}`)}
+              style={{ cursor: d.id ? 'pointer' : 'default' }}
+            >
               {d.snapshot && <img className="feed-img" src={api.snapshotUrl(d.snapshot)} alt="" />}
               <div style={{ flex: 1 }}>
                 <PlateChip d={d} />

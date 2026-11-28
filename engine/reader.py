@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from typing import List, Tuple
 
 import numpy as np
-import onnxruntime as ort
 
 from .enhance import reader_input
+from .ort_providers import make_session
 
 PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 LATIN_DIGITS = "0123456789"
@@ -54,14 +54,15 @@ def _ctc_greedy(logits: np.ndarray, labels: List[str]) -> Tuple[str, float]:
 
 class PlateReader:
     def __init__(self, model_path: str, labels_path: str, threads: int = 0):
-        so = ort.SessionOptions()
-        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        if threads:
-            so.intra_op_num_threads = threads
-        self.sess = ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
+        self.model_path = model_path
+        self.sess = make_session(model_path, threads)
         self.in_name = self.sess.get_inputs()[0].name
         with open(labels_path, encoding="utf-8") as f:
             self.labels = json.load(f)
+
+    @property
+    def providers(self) -> list:
+        return list(self.sess.get_providers())
 
     def read(self, crop_bgr: np.ndarray, variant: int = 0) -> PlateRead:
         x = reader_input(crop_bgr, variant)

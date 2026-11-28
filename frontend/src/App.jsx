@@ -7,6 +7,7 @@ import Detections from './pages/Detections.jsx'
 import Cameras from './pages/Cameras.jsx'
 import Watchlist from './pages/Watchlist.jsx'
 import Sandbox from './pages/Sandbox.jsx'
+import DetectionDetail from './pages/DetectionDetail.jsx'
 
 const NAV = [
   { to: '/', label: 'داشبورد', icon: '▤' },
@@ -25,6 +26,10 @@ const TITLES = {
   '/watchlist': ['لیست سفید و سیاه', 'پلاک‌های مجاز و ممنوع برای هشدار آنی'],
   '/sandbox': ['آزمایش تصویر', 'بارگذاری عکس و بررسی خروجی موتور تشخیص'],
 }
+
+const titleFor = (path) =>
+  TITLES[path] ||
+  (path.startsWith('/detection/') ? ['جزئیات پلاک', 'تصویر کامل لحظه تشخیص و اطلاعات تکمیلی'] : TITLES['/'])
 
 export default function App() {
   const loc = useLocation()
@@ -56,7 +61,7 @@ export default function App() {
     }
   }, [])
 
-  const [title, sub] = TITLES[loc.pathname] || TITLES['/']
+  const [title, sub] = titleFor(loc.pathname)
 
   return (
     <div className="shell">
@@ -117,6 +122,7 @@ export default function App() {
           <Route path="/cameras" element={<Cameras />} />
           <Route path="/watchlist" element={<Watchlist />} />
           <Route path="/sandbox" element={<Sandbox />} />
+          <Route path="/detection/:id" element={<DetectionDetail />} />
         </Routes>
       </main>
     </div>

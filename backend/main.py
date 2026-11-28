@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import json
 import os
 import time
 from contextlib import asynccontextmanager
@@ -28,7 +29,7 @@ from pydantic import BaseModel
 
 from backend import db
 from backend.cameras import CameraManager, bus
-from engine import ALPREngine, parse_plate, pretty
+from engine import ALPREngine, imwrite_safe, parse_plate, pretty, resolve_snapshot, safe_filename
 from engine.plate_format import decode_full
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -90,6 +91,7 @@ def health() -> dict:
     return {
         "ok": True,
         "engine": engine is not None,
+        "compute": engine.providers() if engine else None,
         "cameras_running": len(manager.workers) if manager else 0,
         "auth": bool(API_KEY),
         "models_dir": MODELS,
@@ -128,14 +130,19 @@ async def recognize(file: UploadFile = File(...), save: bool = Query(default=Fal
     dets, ms = engine.process_frame(img)
     payload = [_det_to_payload(d, ms) for d in dets]
     if save:
+        from engine import annotate
+
+        vis = annotate(img, dets)
         for d in dets:
             if not d.parsed.get("valid"):
                 continue
-            name = f"{db.now_iso().replace(':','-').replace('T','_')}_{d.plate}_upload.jpg"
-            try:
-                cv2.imwrite(os.path.join(db.SNAPSHOT_DIR, name), d.crop)
-            except Exception:
+            stamp = db.now_iso().replace(":", "-").replace("T", "_")
+            name = safe_filename(stamp, d.plate, "upload", "plate")
+            if not imwrite_safe(os.path.join(db.SNAPSHOT_DIR, name), d.crop, quality=90):
                 name = None
+            frame_name = safe_filename(stamp, d.plate, "upload", "frame")
+            if not imwrite_safe(os.path.join(db.SNAPSHOT_DIR, frame_name), vis, quality=85):
+                frame_name = None
             db.add_detection(
                 {
                     "ts": db.now_iso(),
@@ -153,7 +160,10 @@ async def recognize(file: UploadFile = File(...), save: bool = Query(default=Fal
                     "ocr_conf": d.ocr_conf,
                     "direction": None,
                     "snapshot": name,
+                    "frame_snapshot": frame_name,
                     "list_match": db.match_watch(d.plate),
+                    "latency_ms": ms,
+                    "bbox": str(list(d.bbox)),
                 }
             )
     return {"count": len(payload), "latency_ms": ms, "detections": payload}
@@ -324,11 +334,48 @@ def export_csv(
 
 @app.get("/api/snapshots/{name}")
 def snapshot(name: str) -> FileResponse:
-    safe = os.path.basename(name)
-    path = os.path.join(db.SNAPSHOT_DIR, safe)
-    if not os.path.exists(path):
+    path = resolve_snapshot(db.SNAPSHOT_DIR, name)
+    if not path:
         raise HTTPException(404, "no snapshot")
-    return FileResponse(path, media_type="image/jpeg")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/detections/{did}")
+def detection_detail(did: int) -> dict:
+    """Everything about one read: crop, full frame, decoded fields and the
+    travel history of that plate."""
+    row = db.detection(did) if hasattr(db, "detection") else db.one(
+        "SELECT * FROM detections WHERE id=?", (did,)
+    )
+    if not row:
+        raise HTTPException(404, "detection not found")
+
+    parsed = decode_full(
+        parse_plate(row.get("plate", "")),
+    )
+    row["parsed"] = parsed
+    row["plate_compact"] = parsed.get("compact", row.get("plate"))
+    row["crop_url"] = f"/api/snapshots/{row['snapshot']}" if row.get("snapshot") else None
+    row["frame_url"] = f"/api/snapshots/{row['frame_snapshot']}" if row.get("frame_snapshot") else None
+    row["bbox"] = _parse_bbox(row.get("bbox"))
+
+    row["summary"] = db.plate_summary(row["plate"])
+    row["history"] = db.plate_history(row["plate"], limit=40)
+    for h in row["history"]:
+        h["crop_url"] = f"/api/snapshots/{h['snapshot']}" if h.get("snapshot") else None
+        h["frame_url"] = f"/api/snapshots/{h['frame_snapshot']}" if h.get("frame_snapshot") else None
+    row["cameras_seen"] = db.cameras_seen(row["plate"])
+    row["watch"] = db.one("SELECT * FROM watchlist WHERE plate=?", (row["plate"],))
+    return row
+
+
+def _parse_bbox(raw) -> list | None:
+    if not raw:
+        return None
+    try:
+        return json.loads(str(raw).replace("'", '"'))
+    except Exception:
+        return None
 
 
 @app.get("/api/stats")

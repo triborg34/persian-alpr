@@ -40,8 +40,10 @@ CREATE TABLE IF NOT EXISTS detections (
     province TEXT, usage TEXT,
     det_conf REAL, ocr_conf REAL,
     direction TEXT,
-    snapshot TEXT,
-    list_match TEXT                  -- whitelist | blacklist | NULL
+    snapshot TEXT,                   -- plate crop jpg (ASCII filename)
+    frame_snapshot TEXT,             -- full annotated frame jpg at that moment
+    list_match TEXT,                 -- whitelist | blacklist | NULL
+    latency_ms REAL
 );
 CREATE INDEX IF NOT EXISTS idx_det_ts ON detections(ts);
 CREATE INDEX IF NOT EXISTS idx_det_plate ON detections(plate);
@@ -73,9 +75,28 @@ def connect() -> sqlite3.Connection:
         with _init_lock:
             if not _initialised:
                 conn.executescript(SCHEMA)
+                _migrate(conn)
                 conn.commit()
                 _initialised = True
     return conn
+
+
+MIGRATIONS = {
+    "frame_snapshot": "ALTER TABLE detections ADD COLUMN frame_snapshot TEXT",
+    "latency_ms": "ALTER TABLE detections ADD COLUMN latency_ms REAL",
+    "bbox": "ALTER TABLE detections ADD COLUMN bbox TEXT",
+}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns introduced after the first release (idempotent)."""
+    have = {row[1] for row in conn.execute("PRAGMA table_info(detections)")}
+    for col, sql in MIGRATIONS.items():
+        if col not in have:
+            try:
+                conn.execute(sql)
+            except sqlite3.OperationalError:
+                pass
 
 
 def now_iso() -> str:
@@ -157,7 +178,7 @@ def add_detection(d: Dict[str, Any]) -> int:
     fields = [
         "ts", "camera_id", "camera_name", "plate", "plate_display", "part1", "letter",
         "part2", "region", "province", "usage", "det_conf", "ocr_conf", "direction",
-        "snapshot", "list_match",
+        "snapshot", "frame_snapshot", "list_match", "latency_ms", "bbox",
     ]
     vals = [d.get(f) for f in fields]
     return execute(
@@ -234,3 +255,35 @@ def stats() -> Dict[str, Any]:
         "hourly": hourly,
         "top_provinces": top_prov,
     }
+
+
+# ------------------------------------------------------------------- details
+def detection(cid: int) -> Optional[Dict[str, Any]]:
+    return one("SELECT * FROM detections WHERE id=?", (cid,))
+
+
+def plate_history(plate: str, limit: int = 30) -> List[Dict[str, Any]]:
+    """Every sighting of one plate, newest first (its own travel timeline)."""
+    return rows(
+        "SELECT id, ts, camera_id, camera_name, direction, det_conf, ocr_conf,"
+        " snapshot, frame_snapshot, list_match"
+        " FROM detections WHERE plate=? ORDER BY id DESC LIMIT ?",
+        (plate, limit),
+    )
+
+
+def plate_summary(plate: str) -> Dict[str, Any]:
+    r = one(
+        "SELECT COUNT(*) sightings, MIN(ts) first_seen, MAX(ts) last_seen,"
+        " COUNT(DISTINCT camera_id) cameras FROM detections WHERE plate=?",
+        (plate,),
+    ) or {}
+    return r
+
+
+def cameras_seen(plate: str) -> List[Dict[str, Any]]:
+    return rows(
+        "SELECT camera_name, direction, COUNT(*) hits, MAX(ts) last_seen"
+        " FROM detections WHERE plate=? GROUP BY camera_name, direction ORDER BY hits DESC",
+        (plate,),
+    )

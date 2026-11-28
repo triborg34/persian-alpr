@@ -109,9 +109,13 @@ export default function Detections() {
           </thead>
           <tbody>
             {items.map((d) => (
-              <tr key={d.id}>
+              <tr key={d.id} onClick={() => (window.location.href = `/detection/${d.id}`)} style={{ cursor: 'pointer' }}>
                 <td>
-                  {d.snapshot ? <img className="thumb" src={api.snapshotUrl(d.snapshot)} alt="" /> : <span className="muted">—</span>}
+                  {d.snapshot ? (
+                    <img className="thumb" src={api.snapshotUrl(d.snapshot)} alt="" loading="lazy" />
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
                 </td>
                 <td><PlateChip d={d} /></td>
                 <td><span className="tag tl">{d.province || '—'}</span></td>

@@ -1,0 +1,22 @@
+# GPU variant: same app, but ONNX Runtime runs on TensorRT/CUDA.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+#
+# Requires the NVIDIA driver + nvidia-container-toolkit on the host.
+services:
+  alpr:
+    build:
+      context: .
+      args:
+        ORT_PACKAGE: onnxruntime-gpu
+    environment:
+      ALPR_PROVIDER: "tensorrt"
+      ALPR_TRT_CACHE: "/data/trt-cache"
+      ALPR_TRT_FP16: "1"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
