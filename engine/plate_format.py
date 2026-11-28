@@ -1,0 +1,100 @@
+"""Iranian plate decoding: region codes, usage letters, formatting."""
+from __future__ import annotations
+
+# Two-digit region code -> province (public regional numbering list).
+REGION_PROVINCE = {
+    # Tehran
+    **{c: "تهران" for c in ["10", "11", "20", "22", "33", "44", "55", "66", "68", "77", "78", "88", "90", "95", "99"]},
+    # Alborz
+    **{c: "البرز" for c in ["21", "30", "38", "78"]},
+    # Isfahan
+    **{c: "اصفهان" for c in ["13", "23", "43", "53", "67"]},
+    # Razavi / North / South Khorasan
+    **{c: "خراسان رضوی" for c in ["12", "36", "42", "74"]},
+    "26": "خراسان شمالی",
+    "32": "خراسان جنوبی",
+    "52": "خراسان جنوبی",
+    # Fars
+    **{c: "فارس" for c in ["63", "73", "83", "93"]},
+    # East / West Azerbaijan
+    **{c: "آذربایجان شرقی" for c in ["15", "25", "35"]},
+    **{c: "آذربایجان غربی" for c in ["17", "27", "37"]},
+    # Khuzestan
+    **{c: "خوزستان" for c in ["14", "24", "34"]},
+    # Mazandaran / Gilan / Golestan
+    **{c: "مازندران" for c in ["62", "72", "82", "92"]},
+    **{c: "گیلان" for c in ["46", "56", "76"]},
+    **{c: "گلستان" for c in ["59", "69"]},
+    # Kerman / Sistan / Hormozgan / Bushehr
+    **{c: "کرمان" for c in ["45", "65", "75"]},
+    **{c: "سیستان و بلوچستان" for c in ["85", "95"]},
+    **{c: "هرمزگان" for c in ["84", "94"]},
+    **{c: "بوشهر" for c in ["48", "58"]},
+    # West
+    **{c: "کرمانشاه" for c in ["19", "29"]},
+    **{c: "همدان" for c in ["18", "28"]},
+    **{c: "مرکزی" for c in ["47", "57"]},
+    **{c: "قزوین" for c in ["79", "89"]},
+    **{c: "زنجان" for c in ["87", "97"]},
+    **{c: "سمنان" for c in ["86", "96"]},
+    **{c: "یزد" for c in ["54", "64"]},
+    "16": "قم",
+    **{c: "لرستان" for c in ["31", "41"]},
+    **{c: "کردستان" for c in ["51", "61"]},
+    **{c: "چهارمحال و بختیاری" for c in ["71", "81"]},
+    "49": "کهگیلویه و بویراحمد",
+    "91": "اردبیل",
+    "98": "ایلام",
+}
+
+# Middle letter -> likely vehicle usage (Iranian national plates).
+USAGE_LETTER = {
+    "الف": "تشریفات / دولتی",
+    "پ": "انتظامی",
+    "ث": "سپاه",
+    "ش": "ارتش",
+    "ژ": "معلولین و جانبازان",
+    "ت": "تاکسی",
+    "ع": "حمل و نقل عمومی",
+    "ک": "کشاورزی",
+    "گ": "گذر موقت",
+    "د": "شخصی",
+    "ب": "شخصی",
+    "ج": "شخصی",
+    "س": "شخصی",
+    "ص": "شخصی",
+    "ط": "شخصی",
+    "ق": "شخصی",
+    "ل": "شخصی",
+    "م": "شخصی",
+    "ن": "شخصی",
+    "و": "شخصی",
+    "ه": "شخصی",
+    "ی": "شخصی",
+}
+
+# Province main colour used by the dashboard badge (per province group).
+PROVINCE_COLOR = {
+    "تهران": "#e2574c",
+    "البرز": "#e08a3c",
+    "اصفهان": "#4c8ee2",
+    "خراسان رضوی": "#3ca06a",
+    "فارس": "#8c6ee0",
+    "آذربایجان شرقی": "#c05f9e",
+}
+
+
+def province_of(region: str) -> str:
+    return REGION_PROVINCE.get(region or "", "نامشخص")
+
+
+def usage_of(letter: str) -> str:
+    return USAGE_LETTER.get(letter or "", "نامشخص")
+
+
+def decode_full(parsed: dict) -> dict:
+    """Attach province + usage to a parsed plate."""
+    parsed = dict(parsed)
+    parsed["province"] = province_of(parsed.get("region", ""))
+    parsed["usage"] = usage_of(parsed.get("letter", ""))
+    return parsed

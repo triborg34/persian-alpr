@@ -1,0 +1,19 @@
+services:
+  alpr:
+    build: .
+    container_name: persian-alpr
+    ports:
+      - "8088:8088"
+    volumes:
+      - alpr-data:/data
+    environment:
+      # امنیت: برای فعال‌سازی احراز هویت API این مقدار را تنظیم کنید
+      ALPR_API_KEY: ""
+      ALPR_DET_CONF: "0.35"
+      ALPR_OCR_CONF: "0.45"
+      # هر چند ثانیه یک پلاک تکراری از همان دوربین دوباره ثبت نشود
+      ALPR_DEDUPE_S: "45"
+    restart: unless-stopped
+
+volumes:
+  alpr-data:

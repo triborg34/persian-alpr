@@ -1,0 +1,236 @@
+"""SQLite persistence for cameras, detections and watchlists."""
+from __future__ import annotations
+
+import os
+import sqlite3
+import threading
+from datetime import datetime, timedelta
+from typing import Any, Dict, Iterable, List, Optional
+
+DB_PATH = os.environ.get("ALPR_DB", os.path.join(os.path.dirname(__file__), "..", "data", "alpr.db"))
+SNAPSHOT_DIR = os.environ.get(
+    "ALPR_SNAPSHOTS", os.path.join(os.path.dirname(__file__), "..", "data", "snapshots")
+)
+
+_local = threading.local()
+_init_lock = threading.Lock()
+_initialised = False
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS cameras (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    direction TEXT NOT NULL DEFAULT 'both',   -- entry | exit | both
+    enabled INTEGER NOT NULL DEFAULT 1,
+    always_on INTEGER NOT NULL DEFAULT 1,
+    fps_limit REAL NOT NULL DEFAULT 4.0,
+    conf REAL NOT NULL DEFAULT 0.35,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS detections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    camera_id INTEGER,
+    camera_name TEXT,
+    plate TEXT NOT NULL,             -- compact: 81و63813
+    plate_display TEXT NOT NULL,     -- 81 و 638 - ایران 13
+    part1 TEXT, letter TEXT, part2 TEXT, region TEXT,
+    province TEXT, usage TEXT,
+    det_conf REAL, ocr_conf REAL,
+    direction TEXT,
+    snapshot TEXT,
+    list_match TEXT                  -- whitelist | blacklist | NULL
+);
+CREATE INDEX IF NOT EXISTS idx_det_ts ON detections(ts);
+CREATE INDEX IF NOT EXISTS idx_det_plate ON detections(plate);
+
+CREATE TABLE IF NOT EXISTS watchlist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plate TEXT NOT NULL,
+    name TEXT,
+    list_type TEXT NOT NULL DEFAULT 'whitelist',   -- whitelist | blacklist
+    note TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(plate, list_type)
+);
+"""
+
+
+def connect() -> sqlite3.Connection:
+    global _initialised
+    conn = getattr(_local, "conn", None)
+    if conn is None:
+        os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+        os.makedirs(SNAPSHOT_DIR, exist_ok=True)
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        _local.conn = conn
+    if not _initialised:
+        with _init_lock:
+            if not _initialised:
+                conn.executescript(SCHEMA)
+                conn.commit()
+                _initialised = True
+    return conn
+
+
+def now_iso() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def rows(sql: str, params: Iterable[Any] = ()) -> List[Dict[str, Any]]:
+    return [dict(r) for r in connect().execute(sql, tuple(params)).fetchall()]
+
+
+def one(sql: str, params: Iterable[Any] = ()) -> Optional[Dict[str, Any]]:
+    r = connect().execute(sql, tuple(params)).fetchone()
+    return dict(r) if r else None
+
+
+def execute(sql: str, params: Iterable[Any] = ()) -> int:
+    conn = connect()
+    cur = conn.execute(sql, tuple(params))
+    conn.commit()
+    return cur.lastrowid or cur.rowcount
+
+
+# ------------------------------------------------------------------ cameras
+def list_cameras() -> List[Dict[str, Any]]:
+    return rows("SELECT * FROM cameras ORDER BY id")
+
+
+def get_camera(cid: int) -> Optional[Dict[str, Any]]:
+    return one("SELECT * FROM cameras WHERE id=?", (cid,))
+
+
+def add_camera(name: str, url: str, direction: str = "both", fps_limit: float = 4.0, conf: float = 0.35) -> int:
+    return execute(
+        "INSERT INTO cameras(name,url,direction,enabled,always_on,fps_limit,conf,created_at)"
+        " VALUES(?,?,?,1,1,?,?,?)",
+        (name, url, direction, fps_limit, conf, now_iso()),
+    )
+
+
+def update_camera(cid: int, **fields: Any) -> None:
+    allowed = {"name", "url", "direction", "enabled", "always_on", "fps_limit", "conf"}
+    sets, vals = [], []
+    for k, v in fields.items():
+        if k in allowed and v is not None:
+            sets.append(f"{k}=?")
+            vals.append(int(v) if isinstance(v, bool) else v)
+    if sets:
+        vals.append(cid)
+        execute(f"UPDATE cameras SET {', '.join(sets)} WHERE id=?", vals)
+
+
+def delete_camera(cid: int) -> None:
+    execute("DELETE FROM cameras WHERE id=?", (cid,))
+
+
+# ------------------------------------------------------------------ watchlist
+def list_watchlist() -> List[Dict[str, Any]]:
+    return rows("SELECT * FROM watchlist ORDER BY list_type, plate")
+
+
+def add_watch(plate: str, name: str = "", list_type: str = "whitelist", note: str = "") -> int:
+    return execute(
+        "INSERT OR REPLACE INTO watchlist(plate,name,list_type,note,created_at) VALUES(?,?,?,?,?)",
+        (plate, name, list_type, note, now_iso()),
+    )
+
+
+def delete_watch(wid: int) -> None:
+    execute("DELETE FROM watchlist WHERE id=?", (wid,))
+
+
+def match_watch(plate: str) -> Optional[str]:
+    r = one("SELECT list_type FROM watchlist WHERE plate=?", (plate,))
+    return r["list_type"] if r else None
+
+
+# ---------------------------------------------------------------- detections
+def add_detection(d: Dict[str, Any]) -> int:
+    fields = [
+        "ts", "camera_id", "camera_name", "plate", "plate_display", "part1", "letter",
+        "part2", "region", "province", "usage", "det_conf", "ocr_conf", "direction",
+        "snapshot", "list_match",
+    ]
+    vals = [d.get(f) for f in fields]
+    return execute(
+        f"INSERT INTO detections({','.join(fields)}) VALUES({','.join('?' * len(fields))})", vals
+    )
+
+
+def query_detections(
+    plate: str | None = None,
+    camera_id: int | None = None,
+    province: str | None = None,
+    list_match: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
+    sql = "SELECT * FROM detections WHERE 1=1"
+    p: List[Any] = []
+    if plate:
+        sql += " AND plate LIKE ?"
+        p.append(f"%{plate}%")
+    if camera_id:
+        sql += " AND camera_id=?"
+        p.append(camera_id)
+    if province:
+        sql += " AND province=?"
+        p.append(province)
+    if list_match:
+        sql += " AND list_match=?"
+        p.append(list_match)
+    if date_from:
+        sql += " AND ts >= ?"
+        p.append(date_from)
+    if date_to:
+        sql += " AND ts <= ?"
+        p.append(date_to + "T23:59:59")
+    sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
+    p += [limit, offset]
+    return rows(sql, p)
+
+
+def recent_same_plate(plate: str, camera_id: int, seconds: int = 8) -> Optional[Dict[str, Any]]:
+    since = (datetime.now() - timedelta(seconds=seconds)).isoformat(timespec="seconds")
+    return one(
+        "SELECT * FROM detections WHERE plate=? AND camera_id=? AND ts>=? ORDER BY id DESC LIMIT 1",
+        (plate, camera_id, since),
+    )
+
+
+def stats() -> Dict[str, Any]:
+    today = datetime.now().date().isoformat()
+    total = one("SELECT COUNT(*) c FROM detections")["c"]
+    today_c = one("SELECT COUNT(*) c FROM detections WHERE ts LIKE ?", (today + "%",))["c"]
+    unique = one("SELECT COUNT(DISTINCT plate) c FROM detections")["c"]
+    black = one("SELECT COUNT(*) c FROM detections WHERE list_match='blacklist'")["c"]
+    white = one("SELECT COUNT(*) c FROM detections WHERE list_match='whitelist'")["c"]
+    hourly = rows(
+        "SELECT substr(ts,12,2) h, COUNT(*) c FROM detections WHERE ts LIKE ? GROUP BY h ORDER BY h",
+        (today + "%",),
+    )
+    top_prov = rows(
+        "SELECT province, COUNT(*) c FROM detections WHERE province IS NOT NULL"
+        " AND province<>'نامشخص' GROUP BY province ORDER BY c DESC LIMIT 6"
+    )
+    cams = one("SELECT COUNT(*) c FROM cameras")["c"]
+    return {
+        "total": total,
+        "today": today_c,
+        "unique_plates": unique,
+        "blacklist_hits": black,
+        "whitelist_hits": white,
+        "cameras": cams,
+        "hourly": hourly,
+        "top_provinces": top_prov,
+    }
