@@ -89,6 +89,9 @@ File sources are paced at their native FPS instead of being drained, and EOF rew
 | `GET` | `/api/snapshots/{name}` | plate crop or full frame JPEG (legacy Persian filenames still resolve) |
 | `GET` | `/api/detections/export.csv` | CSV export (UTF-8 BOM, opens in Excel) |
 | `GET` | `/api/stats` | totals, hourly histogram, top provinces |
+| `GET` | `/api/frames` | recent full-frame snapshots for the gallery grid |
+| `GET` | `/api/system` | CPU/RAM/disk/temps/GPU/process health for the dashboard |
+| `GET/PUT` | `/api/settings` | runtime thresholds (see §6) |
 | `GET/POST/DELETE` | `/api/watchlist[/{id}]` | white/black list |
 | `WS` | `/api/ws` | live detection events |
 
@@ -107,6 +110,11 @@ React 18 + Vite, fully RTL Persian, dark theme, no UI framework.
 * **تاریخچه تردد** — plate/camera/province/list/date filters, snapshot thumbnails, CSV export.
 * **دوربین‌ها** — add/edit/delete cameras, RTSP presets, FPS and confidence per camera.
 * **لیست سفید / سیاه** — watchlists; matches are flagged on every read and in the live feed.
+* **گالری قاب کامل** — responsive grid of every stored full frame, with plate chip, time, camera,
+  list badge and a zoom view; click a tile to open its detail page.
+* **وضعیت سیستم** (dashboard) — live CPU % with per-core bars and sparkline, RAM/swap, disk, service RSS
+  and CPU, thread/camera counts, NVMe temperature, and GPU utilisation when an NVIDIA card is present
+  (`GET /api/system`, psutil based, polled every 3 s).
 * **آزمایش تصویر** — drag & drop an image, get the annotated result and the decoded plate fields.
 * **جزئیات پلاک** (`/detection/:id`) — opens from any plate chip: the full annotated frame of that
   moment (zoomable), the enlarged plate crop, every decoded field with confidences and bbox, sightings
@@ -198,13 +206,41 @@ Docker with a GPU: `docker compose -f docker-compose.yml -f docker-compose.gpu.y
 | `ALPR_TRT_WORKSPACE_GB` | `2` | TensorRT builder workspace |
 | `ALPR_WARMUP` | `1` | run one dummy frame per model at startup |
 
-## 6. Tuning
+## 6. Settings (thresholds) — تنظیمات
+
+The dashboard has a **تنظیمات** page that edits the runtime thresholds; they are stored in SQLite,
+applied to every running camera immediately (no restart) and survive restarts.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `service_zone` | `national` | national plates, or a free trade zone (اروند، کیش، قشم…) — see §10 |
+| `det_conf` | 0.35 | plate-detector confidence — lower finds more/distant plates, more false boxes |
+| `ocr_conf` | 0.45 | mean character probability from the CRNN — lower reads blurrier plates, more char errors |
+| `min_plate_px` | 40 | ignore plates narrower than this (distant cars) |
+| `max_plates` | 6 | plates processed per frame |
+| `use_fallback` | on | run the secondary detector when the primary finds nothing (trucks/night) |
+| `dedupe_s` | 45 | don't log the same plate from the same camera twice within N seconds |
+| `save_frames` | on | store the full annotated frame for the detail page |
+| `frame_width` | 1280 | stored frame width (disk usage) |
+
+```
+GET  /api/settings          -> values + defaults + spec (min/max/label/help)
+PUT  /api/settings          -> partial update, validated and applied live
+POST /api/settings/reset    -> restore defaults
+```
+
+A camera can still override the detection threshold: `conf: 0` (default) follows the global setting,
+any value above 0 pins that camera. Engine call sites take the same numbers as keyword arguments
+(`engine.process_frame(frame, det_conf=..., ocr_conf=..., min_plate_px=..., use_fallback=...)`), so the
+CLI can override them per run too.
+
+## 7. Tuning
 
 | Env var | Default | Meaning |
 | --- | --- | --- |
-| `ALPR_DET_CONF` | `0.35` | detector confidence threshold |
-| `ALPR_OCR_CONF` | `0.45` | minimum mean character probability |
-| `ALPR_DEDUPE_S` | `45` | cooldown before the same plate is logged again (per camera) |
+| `ALPR_DET_CONF` | `0.35` | *initial* detector threshold (the settings page overrides it at runtime) |
+| `ALPR_OCR_CONF` | `0.45` | *initial* OCR threshold (ditto) |
+| `ALPR_DEDUPE_S` | `45` | *initial* duplicate cooldown (ditto) |
 | `ALPR_API_KEY` | *(empty)* | require `X-API-Key` on API calls |
 | `ALPR_DB` / `ALPR_SNAPSHOTS` | `data/alpr.db`, `data/snapshots` | storage paths |
 | `ALPR_MODELS` | `./models` | model directory |
@@ -218,7 +254,7 @@ is the main failure mode.
 
 ---
 
-## 7. Tests
+## 8. Tests
 
 ```bash
 python tests/smoke.py     # parser + province/usage tables + engine accuracy/latency on real samples
@@ -229,12 +265,12 @@ Sample frames used for verification live in `samples/img-test/` (models + sample
 
 ---
 
-## 8. Project layout
+## 9. Project layout
 
 ```
 alpr-persian/
-├── engine/          detection, enhancement, CRNN reader, plate format, pipeline,
-│                    ort_providers (TensorRT/CUDA/CPU), safe_io (ASCII snapshots)
+├── engine/          detection, enhancement, CRNN reader, plate format, free zones,
+│                    pipeline, ort_providers (TensorRT/CUDA/CPU), safe_io (ASCII snapshots)
 ├── backend/         FastAPI app, SQLite layer, camera workers, grabber, event bus
 ├── frontend/        React + Vite dashboard (RTL Persian)
 ├── models/          ONNX weights (downloaded)
@@ -246,7 +282,32 @@ alpr-persian/
 ├── Dockerfile, docker-compose.yml, docker-compose.gpu.yml, run.sh, requirements.txt
 ```
 
-## 9. Snapshot filenames (why they are ASCII)
+## 10. Free trade-zone plates (مناطق آزاد — e.g. Arvand)
+
+Free-zone plates are **structurally different from national plates: they carry no middle letter**.
+The plate shows a five-digit serial plus a two-digit zone code, with the zone name on the blue strip.
+Arvand (اروند) uses the published codes:
+
+| Code | Type |
+| --- | --- |
+| ۳۳ | شخصی ۱ |
+| ۳۴ | عمومی |
+| ۳۵ | دولتی |
+| ۳۶ | شخصی ۲ |
+| ۳۷ | گذر موقت |
+
+So `4567336` = serial `45673` + Arvand code `36` → «منطقه آزاد اروند · شخصی ۲».
+
+Because codes 33–37 also belong to national regions (تهران/خوزستان/آذربایجان…), the system never guesses:
+set **تنظیمات → منطقه سرویس** to the zone you operate in (`arvand`, `kish`, `qeshm`, `maku`, `aras`,
+`anzali`, `chabahar`). Only then are letter-less reads accepted, and they are tagged
+`plate_type=freezone` with the zone name instead of a province. With `national` (the default) a read
+without a letter stays **incomplete** and is dropped, exactly as before — so national accuracy is
+unchanged. The code table is data in `engine/free_zones.py`; edit it if your zone's numbering differs.
+Other zones' temporary-import codes (Kish 21, Qeshm 25, Maku 47, Aras 58, Anzali 69, Chabahar 81) come
+from the RAHVAR directive and are included.
+
+## 11. Snapshot filenames (why they are ASCII)
 
 Files used to be named with the plate itself, e.g. `..._42د61613_1.jpg`. OpenCV's `cv2.imwrite()`
 opens the destination with a narrow (non-UTF-8) path on Windows, so the write silently failed and the
@@ -258,7 +319,7 @@ dashboard showed a **404** for every snapshot while the row still existed in the
   OpenCV's path handling;
 * `resolve_snapshot()` — legacy rows with Persian filenames still resolve, so old databases keep working.
 
-## 10. Limitations & attribution
+## 12. Limitations & attribution
 
 * One plate layout (national plates). Motorcycle, temporary-export and old-style plates are not modelled.
 * Heavy rain/snow, plates <50 px wide and severely motion-blurred night frames will be missed rather than

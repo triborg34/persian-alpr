@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, toFa } from '../api'
 
-const BLANK = { name: '', url: '', direction: 'both', fps_limit: 4, conf: 0.35, enabled: true, always_on: true }
+const BLANK = { name: '', url: '', direction: 'both', fps_limit: 4, conf: 0, enabled: true, always_on: true }
 
 const STATUS_FA = {
   online: 'آنلاین', connecting: 'اتصال…', reconnecting: 'اتصال مجدد', offline: 'قطع',
@@ -88,7 +88,7 @@ export default function Cameras() {
                 </td>
                 <td className="muted">{c.direction === 'entry' ? 'ورودی' : c.direction === 'exit' ? 'خروجی' : 'دو طرفه'}</td>
                 <td className="mono muted">{toFa(c.fps_limit)}</td>
-                <td className="mono muted">{toFa(c.conf)}</td>
+                <td className="mono muted">{Number(c.conf) > 0 ? toFa(c.conf) : 'کلی'}</td>
                 <td>
                   <span className={'tag ' + (c.state?.status === 'online' ? 'green' : c.state?.status === 'stopped' ? '' : 'amber')}>
                     {STATUS_FA[c.state?.status] || c.state?.status || '—'}
@@ -160,8 +160,9 @@ export default function Cameras() {
                   <input type="number" step="0.5" min="0.5" max="30" className="input" value={form.fps_limit} onChange={(e) => setForm({ ...form, fps_limit: e.target.value })} />
                 </div>
                 <div className="field" style={{ flex: 1 }}>
-                  <label>آستانه تشخیص</label>
-                  <input type="number" step="0.05" min="0.05" max="0.95" className="input" value={form.conf} onChange={(e) => setForm({ ...form, conf: e.target.value })} />
+                  <label>آستانه تشخیص این دوربین</label>
+                  <input type="number" step="0.05" min="0" max="0.95" className="input" value={form.conf} onChange={(e) => setForm({ ...form, conf: e.target.value })} />
+                  <div className="hint">۰ = استفاده از تنظیمات کلی</div>
                 </div>
               </div>
               <label className="row" style={{ gap: 8, color: 'var(--muted)' }}>

@@ -116,16 +116,45 @@ def normalise_plate(raw: str) -> str:
     return s.strip()
 
 
-def parse_plate(text: str) -> dict:
-    """Split a compact plate string into the standard Iranian fields."""
+def parse_plate(text: str, freezone: str | None = None) -> dict:
+    """Split a compact plate string into Iranian plate fields.
+
+    Two layouts are understood:
+
+    * national   `DD L DDD RR`  -> "14ق34214"
+    * free zone  `DDDDD RR`     -> "4567333"  (no letter; zone code decides,
+      e.g. Arvand 33/34/35/36/37). Only accepted when a free zone is selected in
+      the settings, otherwise a letter-less read stays "incomplete".
+    """
+    from .free_zones import zone_for_code
+
     s = to_latin_digits(text)
     if len(s) < 6:
-        return {"valid": False, "compact": s, "part1": "", "letter": "", "part2": "", "region": ""}
+        return {"valid": False, "compact": s, "part1": "", "letter": "", "part2": "", "region": "",
+                "plate_type": "unknown"}
 
     # Layout: 2 digits | letter | 3 digits | 2-digit region
     letter_idx = next((i for i, c in enumerate(s) if not c.isdigit()), -1)
     if letter_idx < 0:
-        return {"valid": False, "compact": s, "part1": s[:2], "letter": "", "part2": s[2:5], "region": s[5:7]}
+        # No letter: either a free-zone plate (5 digits + zone code) or a bad read
+        region = s[-2:]
+        serial = s[:-2]
+        zone = zone_for_code(region, freezone) if freezone and freezone != "national" else None
+        if zone and len(serial) == 5:
+            return {
+                "valid": True,
+                "compact": s,
+                "plate_type": "freezone",
+                "zone_id": zone["id"],
+                "zone_name": zone["name"],
+                "part1": "",
+                "letter": "",
+                "part2": "",
+                "serial": serial,
+                "region": region,
+            }
+        return {"valid": False, "compact": s, "part1": s[:2], "letter": "", "part2": s[2:5],
+                "region": region, "plate_type": "unknown"}
 
     part1 = s[:letter_idx]
     letter = s[letter_idx]
@@ -136,6 +165,7 @@ def parse_plate(text: str) -> dict:
     return {
         "valid": valid,
         "compact": s,
+        "plate_type": "national",
         "part1": part1,
         "letter": letter,
         "part2": part2,
@@ -144,7 +174,9 @@ def parse_plate(text: str) -> dict:
 
 
 def pretty(parsed: dict) -> str:
-    """Human display: '81 و 638 - ایران 13'."""
+    """Human display: '81 و 638 - ایران 13' or '45673 - اروند 33'."""
+    if parsed.get("plate_type") == "freezone":
+        return f"{parsed.get('serial', '')} - {parsed.get('zone_name', 'منطقه آزاد')} {parsed.get('region', '')}"
     if not parsed.get("part1"):
         return parsed.get("compact", "")
     return f"{parsed['part1']} {parsed['letter']} {parsed['part2']} - ایران {parsed['region']}"

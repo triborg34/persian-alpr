@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, wsUrl, toFa, fmtTime, plateParts } from '../api'
+import SystemPanel from '../components/SystemPanel.jsx'
 
 export function PlateChip({ d, small, link = true, big = false }) {
-  const { p1, letter, p2, region } = plateParts(d)
+  const { p1, letter, p2, region, freezone } = plateParts(d)
   const chip = (
     <span
       className={'plate-chip' + (small ? ' dark' : '') + (big ? ' big' : '')}
       title="مشاهده جزئیات پلاک"
     >
       <span className="pp-num">{p1}</span>
-      <span className="pp-letter">{letter}</span>
-      <span className="pp-num">{p2}</span>
+      {!freezone && <span className="pp-letter">{letter}</span>}
+      {p2 && <span className="pp-num">{p2}</span>}
       {region && <span className="pp-region">{region}</span>}
     </span>
   )
@@ -188,36 +189,38 @@ export default function Dashboard() {
       </div>
 
       <div className="section-head">
-        <div className="section-title">جریان زنده رویدادها</div>
-        <span className="pill">
-          <span className={'dot ' + (feed.length ? 'on' : '')} />
-          {feed.length ? 'دریافت رویداد' : 'در انتظار رویداد'}
-        </span>
+        <div className="section-title">آخرین قاب‌های کامل</div>
+        <Link to="/gallery" className="btn sm">گالری کامل</Link>
       </div>
-      <div className="card" ref={feedRef}>
-        <div className="feed">
-          {feed.length === 0 && <div className="empty">با عبور خودرو از دوربین، پلاک‌ها همین‌جا ظاهر می‌شوند</div>}
-          {feed.map((d, i) => (
+      <div className="card">
+        <div className="mini-grid">
+          {recent.slice(0, 4).map((d) => (
             <div
-              className="feed-item"
-              key={d.id ?? i}
-              onClick={() => d.id && (window.location.href = `/detection/${d.id}`)}
-              style={{ cursor: d.id ? 'pointer' : 'default' }}
+              key={d.id}
+              className="mini-shot"
+              onClick={() => (window.location.href = `/detection/${d.id}`)}
+              title="مشاهده جزئیات"
             >
-              {d.snapshot && <img className="feed-img" src={api.snapshotUrl(d.snapshot)} alt="" />}
-              <div style={{ flex: 1 }}>
-                <PlateChip d={d} />
-                <div className="feed-meta">
-                  {d.camera_name} · {d.direction === 'entry' ? 'ورود' : d.direction === 'exit' ? 'خروج' : '—'} ·{' '}
-                  {d.province} · {fmtTime(d.ts)}
-                </div>
-              </div>
-              {d.list_match === 'blacklist' && <span className="tag red">لیست سیاه</span>}
-              {d.list_match === 'whitelist' && <span className="tag green">لیست سفید</span>}
+              {d.frame_snapshot ? (
+                <img src={api.snapshotUrl(d.frame_snapshot)} alt="" loading="lazy" />
+              ) : d.snapshot ? (
+                <img src={api.snapshotUrl(d.snapshot)} alt="" loading="lazy" />
+              ) : null}
+              <div className="mini-plate"><PlateChip d={d} small link={false} /></div>
             </div>
           ))}
+          {recent.length === 0 && <div className="empty" style={{ gridColumn: '1 / -1' }}>قابی برای نمایش نیست</div>}
         </div>
       </div>
+
+      <div className="section-head">
+        <div className="section-title">وضعیت سیستم</div>
+        <span className="pill">
+          <span className={'dot ' + (feed.length ? 'on' : 'off')} />
+          {feed.length ? 'رویداد زنده' : 'بی‌رویداد'}
+        </span>
+      </div>
+      <SystemPanel />
     </>
   )
 }

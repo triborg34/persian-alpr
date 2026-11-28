@@ -15,12 +15,12 @@ function Row({ label, value, mono }) {
 }
 
 function BigPlate({ d }) {
-  const { p1, letter, p2, region } = plateParts(d)
+  const { p1, letter, p2, region, freezone } = plateParts(d)
   return (
-    <div className="plate-hero" title="۱۴ ق ۳۴۲ ۱۴">
+    <div className="plate-hero">
       <span className="pp-num">{p1}</span>
-      <span className="pp-letter">{letter}</span>
-      <span className="pp-num">{p2}</span>
+      {!freezone && <span className="pp-letter">{letter}</span>}
+      {p2 && <span className="pp-num">{p2}</span>}
       {region && <span className="pp-region">{region}</span>}
     </div>
   )
@@ -71,7 +71,8 @@ export default function DetectionDetail() {
           <div className="row" style={{ gap: 8, marginTop: 10 }}>
             <span className="tag tl">{d.province || p.province || 'نامشخص'}</span>
             <span className="tag">{d.usage || p.usage || 'نامشخص'}</span>
-            <span className="tag">کد استان {toFa(d.region || p.region || '—')}</span>
+            <span className="tag">کد {toFa(d.region || p.region || '—')}</span>
+            {p.plate_type === 'freezone' && <span className="tag amber">پلاک منطقه آزاد</span>}
             {d.watch?.name && <span className="tag amber">{d.watch.name}</span>}
           </div>
         </div>

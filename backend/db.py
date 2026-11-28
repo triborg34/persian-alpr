@@ -48,6 +48,12 @@ CREATE TABLE IF NOT EXISTS detections (
 CREATE INDEX IF NOT EXISTS idx_det_ts ON detections(ts);
 CREATE INDEX IF NOT EXISTS idx_det_plate ON detections(plate);
 
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS watchlist (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     plate TEXT NOT NULL,
@@ -85,10 +91,22 @@ MIGRATIONS = {
     "frame_snapshot": "ALTER TABLE detections ADD COLUMN frame_snapshot TEXT",
     "latency_ms": "ALTER TABLE detections ADD COLUMN latency_ms REAL",
     "bbox": "ALTER TABLE detections ADD COLUMN bbox TEXT",
+    "plate_type": "ALTER TABLE detections ADD COLUMN plate_type TEXT",
 }
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
+    # per-camera conf now means "override"; 0.35 was the old hardcoded default
+    flag = conn.execute("SELECT value FROM settings WHERE key='migrated_camera_conf'").fetchone()
+    if not flag:
+        try:
+            conn.execute("UPDATE cameras SET conf=0 WHERE conf=0.35")
+            conn.execute(
+                "INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('migrated_camera_conf','1',?)",
+                (now_iso(),),
+            )
+        except sqlite3.OperationalError:
+            pass
     """Add columns introduced after the first release (idempotent)."""
     have = {row[1] for row in conn.execute("PRAGMA table_info(detections)")}
     for col, sql in MIGRATIONS.items():
@@ -178,7 +196,7 @@ def add_detection(d: Dict[str, Any]) -> int:
     fields = [
         "ts", "camera_id", "camera_name", "plate", "plate_display", "part1", "letter",
         "part2", "region", "province", "usage", "det_conf", "ocr_conf", "direction",
-        "snapshot", "frame_snapshot", "list_match", "latency_ms", "bbox",
+        "snapshot", "frame_snapshot", "list_match", "latency_ms", "bbox", "plate_type",
     ]
     vals = [d.get(f) for f in fields]
     return execute(
@@ -287,3 +305,20 @@ def cameras_seen(plate: str) -> List[Dict[str, Any]]:
         " FROM detections WHERE plate=? GROUP BY camera_name, direction ORDER BY hits DESC",
         (plate,),
     )
+
+
+# -------------------------------------------------------------------- settings
+def get_all_settings() -> Dict[str, str]:
+    return {r["key"]: r["value"] for r in rows("SELECT key, value FROM settings")}
+
+
+def set_settings(values: Dict[str, Any]) -> None:
+    conn = connect()
+    now = now_iso()
+    for k, v in values.items():
+        conn.execute(
+            "INSERT INTO settings(key, value, updated_at) VALUES(?,?,?)"
+            " ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+            (k, str(v), now),
+        )
+    conn.commit()

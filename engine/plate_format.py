@@ -92,9 +92,18 @@ def usage_of(letter: str) -> str:
     return USAGE_LETTER.get(letter or "", "نامشخص")
 
 
-def decode_full(parsed: dict) -> dict:
-    """Attach province + usage to a parsed plate."""
+def decode_full(parsed: dict, freezone: str | None = None) -> dict:
+    """Attach province + usage to a parsed plate (zone-aware)."""
+    from .free_zones import zone_for_code, zone_usage
+
     parsed = dict(parsed)
+    if parsed.get("plate_type") == "freezone":
+        zone = zone_for_code(parsed.get("region", ""), freezone or parsed.get("zone_id"))
+        parsed["province"] = zone["name"] if zone else "منطقه آزاد"
+        parsed["usage"] = zone_usage(zone, parsed.get("region", "")) if zone else "نامشخص"
+        parsed["zone_name"] = zone["name"] if zone else "منطقه آزاد"
+        return parsed
     parsed["province"] = province_of(parsed.get("region", ""))
     parsed["usage"] = usage_of(parsed.get("letter", ""))
+    parsed["plate_type"] = parsed.get("plate_type", "national")
     return parsed

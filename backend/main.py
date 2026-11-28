@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 from backend import db
 from backend.cameras import CameraManager, bus
+from backend.settings import store as settings_store
 from engine import ALPREngine, imwrite_safe, parse_plate, pretty, resolve_snapshot, safe_filename
 from engine.plate_format import decode_full
 
@@ -92,6 +93,7 @@ def health() -> dict:
         "ok": True,
         "engine": engine is not None,
         "compute": engine.providers() if engine else None,
+        "settings": settings_store.get(),
         "cameras_running": len(manager.workers) if manager else 0,
         "auth": bool(API_KEY),
         "models_dir": MODELS,
@@ -110,12 +112,53 @@ def _det_to_payload(d, ms: float) -> dict:
         "region": d.parsed.get("region"),
         "province": d.parsed.get("province"),
         "usage": d.parsed.get("usage"),
+        "plate_type": d.parsed.get("plate_type", "national"),
+        "zone_name": d.parsed.get("zone_name"),
+        "serial": d.parsed.get("serial"),
         "valid": bool(d.parsed.get("valid")),
         "det_conf": d.det_conf,
         "ocr_conf": d.ocr_conf,
         "bbox": list(d.bbox),
         "latency_ms": ms,
     }
+
+
+class SettingsPatch(BaseModel):
+    service_zone: str | None = None
+    det_conf: float | None = None
+    ocr_conf: float | None = None
+    min_plate_px: int | None = None
+    max_plates: int | None = None
+    use_fallback: bool | int | None = None
+    dedupe_s: int | None = None
+    save_frames: bool | int | None = None
+    frame_width: int | None = None
+
+
+@app.get("/api/settings")
+def get_settings() -> dict:
+    return settings_store.describe()
+
+
+@app.put("/api/settings")
+def put_settings(patch: SettingsPatch) -> dict:
+    data = {k: v for k, v in patch.model_dump().items() if v is not None}
+    if not data:
+        raise HTTPException(400, "no settings supplied")
+    if "det_conf" in data and not (0.05 <= float(data["det_conf"]) <= 0.95):
+        raise HTTPException(400, "آستانه تشخیص پلاک باید بین ۰.۰۵ و ۰.۹۵ باشد")
+    if "ocr_conf" in data and not (0.05 <= float(data["ocr_conf"]) <= 0.99):
+        raise HTTPException(400, "آستانه حروف باید بین ۰.۰۵ و ۰.۹۹ باشد")
+    updated = settings_store.update(data)
+    bus.publish({"type": "settings", "data": updated})
+    return {"ok": True, "values": updated, "defaults": settings_store.defaults()}
+
+
+@app.post("/api/settings/reset")
+def reset_settings() -> dict:
+    updated = settings_store.update(settings_store.defaults())
+    bus.publish({"type": "settings", "data": updated})
+    return {"ok": True, "values": updated}
 
 
 @app.post("/api/recognize")
@@ -127,7 +170,16 @@ async def recognize(file: UploadFile = File(...), save: bool = Query(default=Fal
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
         raise HTTPException(400, "not a valid image")
-    dets, ms = engine.process_frame(img)
+    s = settings_store.get()
+    dets, ms = engine.process_frame(
+        img,
+        max_plates=int(s["max_plates"]),
+        det_conf=float(s["det_conf"]),
+        ocr_conf=float(s["ocr_conf"]),
+        min_plate_px=int(s["min_plate_px"]),
+        use_fallback=bool(s["use_fallback"]),
+        freezone=s.get("service_zone") or "national",
+    )
     payload = [_det_to_payload(d, ms) for d in dets]
     if save:
         from engine import annotate
@@ -162,6 +214,7 @@ async def recognize(file: UploadFile = File(...), save: bool = Query(default=Fal
                     "snapshot": name,
                     "frame_snapshot": frame_name,
                     "list_match": db.match_watch(d.plate),
+                    "plate_type": d.parsed.get("plate_type", "national"),
                     "latency_ms": ms,
                     "bbox": str(list(d.bbox)),
                 }
@@ -179,7 +232,16 @@ async def recognize_annotated(file: UploadFile = File(...)) -> Response:
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
         raise HTTPException(400, "not a valid image")
-    dets, _ = engine.process_frame(img)
+    s = settings_store.get()
+    dets, _ = engine.process_frame(
+        img,
+        max_plates=int(s["max_plates"]),
+        det_conf=float(s["det_conf"]),
+        ocr_conf=float(s["ocr_conf"]),
+        min_plate_px=int(s["min_plate_px"]),
+        use_fallback=bool(s["use_fallback"]),
+        freezone=s.get("service_zone") or "national",
+    )
     ok, buf = cv2.imencode(".jpg", annotate(img, dets), [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     return Response(buf.tobytes(), media_type="image/jpeg", headers={"X-Plates": str(len(dets))})
 
@@ -351,7 +413,8 @@ def detection_detail(did: int) -> dict:
         raise HTTPException(404, "detection not found")
 
     parsed = decode_full(
-        parse_plate(row.get("plate", "")),
+        parse_plate(row.get("plate", ""), d_settings_zone()),
+        d_settings_zone(),
     )
     row["parsed"] = parsed
     row["plate_compact"] = parsed.get("compact", row.get("plate"))
@@ -369,6 +432,10 @@ def detection_detail(did: int) -> dict:
     return row
 
 
+def d_settings_zone() -> str:
+    return settings_store.get().get("service_zone") or "national"
+
+
 def _parse_bbox(raw) -> list | None:
     if not raw:
         return None
@@ -376,6 +443,38 @@ def _parse_bbox(raw) -> list | None:
         return json.loads(str(raw).replace("'", '"'))
     except Exception:
         return None
+
+
+@app.get("/api/system")
+def system() -> dict:
+    from backend import sysinfo
+
+    payload = sysinfo.snapshot(os.path.dirname(os.path.abspath(db.DB_PATH)))
+    payload["cameras"] = [
+        w.snapshot_state() for w in (manager.workers.values() if manager else [])
+    ]
+    return payload
+
+
+@app.get("/api/frames")
+def frames(limit: int = 24, camera_id: int | None = None) -> dict:
+    """Recent detections that have a full-frame snapshot, for the gallery grid."""
+    sql = (
+        "SELECT id, ts, camera_name, camera_id, plate, part1, letter, part2, region,"
+        " province, usage, direction, det_conf, ocr_conf, list_match, snapshot, frame_snapshot, plate_type"
+        " FROM detections WHERE frame_snapshot IS NOT NULL"
+    )
+    params: list = []
+    if camera_id:
+        sql += " AND camera_id=?"
+        params.append(camera_id)
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(max(1, min(limit, 120)))
+    items = db.rows(sql, params)
+    for it in items:
+        it["frame_url"] = f"/api/snapshots/{it['frame_snapshot']}"
+        it["crop_url"] = f"/api/snapshots/{it['snapshot']}" if it.get("snapshot") else None
+    return {"count": len(items), "items": items}
 
 
 @app.get("/api/stats")

@@ -65,6 +65,52 @@ def test_storage() -> None:
     check("persian digits round-trip", to_persian_digits("81V63813").startswith("۸۱"), to_persian_digits("81"))
 
 
+def test_freezones() -> None:
+    print("free zones (Arvand)")
+    from engine.free_zones import zone_for_code, zone_label
+    from engine.reader import parse_plate, pretty
+    from engine.plate_format import decode_full
+
+    check("arvand codes known", zone_for_code("33", "arvand")["id"] == "arvand")
+    check("kish code", zone_for_code("21", "kish")["name"] == "منطقه آزاد کیش")
+    check("zone label", "اروند" in zone_label("arvand"))
+
+    # 5-digit serial + zone code, no middle letter
+    p = decode_full(parse_plate("4567333", "arvand"), "arvand")
+    check("freezone detected", p["plate_type"] == "freezone", p["plate_type"])
+    check("freezone valid", p["valid"] is True)
+    check("serial split", p["serial"] == "45673", p.get("serial"))
+    check("zone province", p["province"] == "منطقه آزاد اروند", p["province"])
+    check("usage from zone code", p["usage"] == "شخصی ۱", p["usage"])
+    check("temporary transit code 37", decode_full(parse_plate("4567337", "arvand"), "arvand")["usage"] == "گذر موقت")
+    check("pretty freezone", "اروند" in pretty(p), pretty(p))
+
+    # without a zone selected a letter-less read must stay incomplete
+    check("letterless rejected nationally", parse_plate("4567333", None)["valid"] is False)
+    # national plates are unaffected by the zone setting
+    n = decode_full(parse_plate("14ق34214", "arvand"), "arvand")
+    check("national still national", n["plate_type"] == "national" and n["province"] == "خوزستان", n["province"])
+
+
+def test_settings() -> None:
+    print("settings")
+    from backend.settings import SPEC, SettingsStore
+
+    s = SettingsStore()
+    numeric = {k: v for k, v in s.defaults().items() if SPEC[k]["type"] != "enum"}
+    check("defaults are in range", all(SPEC[k]["min"] <= v <= SPEC[k]["max"] for k, v in numeric.items()))
+    enum_keys = [k for k in SPEC if SPEC[k]["type"] == "enum"]
+    check("enum default is a valid option",
+          all(s.defaults()[k] in SPEC[k]["options"] for k in enum_keys), str(enum_keys))
+    check("bad enum falls back to default", s.coerce({"service_zone": "atlantis"})["service_zone"] == "national")
+    clamped = s.coerce({"det_conf": 99, "ocr_conf": -5, "max_plates": "7", "use_fallback": "0"})
+    check("high value clamped", clamped["det_conf"] == SPEC["det_conf"]["max"], clamped["det_conf"])
+    check("low value clamped", clamped["ocr_conf"] == SPEC["ocr_conf"]["min"], clamped["ocr_conf"])
+    check("string int coerced", clamped["max_plates"] == 7)
+    check("bool coerced", clamped["use_fallback"] == 0)
+    check("unknown spec key ignored", set(SPEC).issuperset(clamped))
+
+
 def test_engine() -> None:
     print("engine")
     eng = ALPREngine(os.path.join(ROOT, "models"))
@@ -88,6 +134,8 @@ def test_engine() -> None:
 if __name__ == "__main__":
     test_parsing()
     test_storage()
+    test_settings()
+    test_freezones()
     test_engine()
     print()
     if FAILS:

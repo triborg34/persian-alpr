@@ -1,0 +1,90 @@
+"""Free trade-zone (مناطق آزاد) plate support.
+
+Free-zone plates are NOT national plates: they carry **no middle letter**. The
+plate has a five-digit serial and a zone code, and the zone name is printed on
+the blue strip. For Arvand (اروند) the published codes are:
+
+    33 شخصی (۱) · 34 عمومی · 35 دولتی · 36 شخصی (۲) · 37 گذر موقت
+
+The other zones' temporary-import codes come from the RAHVAR directive:
+Kish 21 · Qeshm 25 · Maku 47 · Aras 58 · Anzali 69 · Chabahar 81.
+Free-zone "permanent" codes are also quoted as 71–77 and 61–63 in public lists,
+so several codes are accepted per zone. This table is data, not logic — edit it
+to match your local reality.
+"""
+from __future__ import annotations
+
+from typing import Dict, Optional
+
+FREE_ZONES: Dict[str, dict] = {
+    "arvand": {
+        "name": "منطقه آزاد اروند",
+        "name_en": "Arvand",
+        "codes": {"33", "34", "35", "36", "37"},
+        "usage": {
+            "33": "شخصی ۱",
+            "34": "عمومی",
+            "35": "دولتی",
+            "36": "شخصی ۲",
+            "37": "گذر موقت",
+        },
+    },
+    "kish": {
+        "name": "منطقه آزاد کیش",
+        "name_en": "Kish",
+        "codes": {"21", "71", "72"},
+        "usage": {"21": "گذر موقت", "71": "شخصی ۱", "72": "شخصی ۲"},
+    },
+    "qeshm": {
+        "name": "منطقه آزاد قشم",
+        "name_en": "Qeshm",
+        "codes": {"25", "73"},
+        "usage": {"25": "گذر موقت", "73": "شخصی"},
+    },
+    "maku": {
+        "name": "منطقه آزاد ماکو",
+        "name_en": "Maku",
+        "codes": {"47", "74"},
+        "usage": {"47": "گذر موقت", "74": "شخصی"},
+    },
+    "aras": {
+        "name": "منطقه آزاد ارس",
+        "name_en": "Aras",
+        "codes": {"58", "75"},
+        "usage": {"58": "گذر موقت", "75": "شخصی"},
+    },
+    "anzali": {
+        "name": "منطقه آزاد انزلی",
+        "name_en": "Anzali",
+        "codes": {"69", "76"},
+        "usage": {"69": "گذر موقت", "76": "شخصی"},
+    },
+    "chabahar": {
+        "name": "منطقه آزاد چابهار",
+        "name_en": "Chabahar",
+        "codes": {"81", "77"},
+        "usage": {"81": "گذر موقت", "77": "شخصی"},
+    },
+}
+
+ZONE_CHOICES = ["national", *FREE_ZONES.keys()]
+
+
+def zone_for_code(region: str, only: Optional[str] = None) -> Optional[dict]:
+    """Which zone owns this 2-digit code (optionally restricted to one zone)."""
+    zone_ids = [only] if only and only in FREE_ZONES else list(FREE_ZONES)
+    for zid in zone_ids:
+        z = FREE_ZONES[zid]
+        if region in z["codes"]:
+            return {"id": zid, **z}
+    return None
+
+
+def zone_usage(zone: dict, region: str) -> str:
+    return zone.get("usage", {}).get(region, "نامشخص")
+
+
+def zone_label(only: Optional[str] = None) -> str:
+    if only and only in FREE_ZONES:
+        return FREE_ZONES[only]["name"]
+    return "پلاک ملی (سراسری)"

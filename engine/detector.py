@@ -131,10 +131,18 @@ class PlateDetector:
             res.append(PlateBox(x1, y1, x2, y2, float(sc[i])))
         return res
 
-    def detect(self, frame: np.ndarray, conf: float = 0.25) -> List[PlateBox]:
+    def detect(
+        self,
+        frame: np.ndarray,
+        conf: float = 0.25,
+        use_fallback: bool = True,
+        min_px: int = 0,
+    ) -> List[PlateBox]:
         boxes = self._run(self.sess, self.in_name, frame, conf)
-        if not boxes and self.fallback is not None:
+        if not boxes and use_fallback and self.fallback is not None:
             boxes = self._run(self.fallback, self.fb_name, frame, min(conf, 0.20))
+        if min_px > 0:
+            boxes = [b for b in boxes if b.w >= min_px]
         # Biggest plate first (closest vehicle reads most reliably).
         boxes.sort(key=lambda b: b.w * b.h, reverse=True)
         return boxes

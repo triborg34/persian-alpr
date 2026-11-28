@@ -8,14 +8,18 @@ import Cameras from './pages/Cameras.jsx'
 import Watchlist from './pages/Watchlist.jsx'
 import Sandbox from './pages/Sandbox.jsx'
 import DetectionDetail from './pages/DetectionDetail.jsx'
+import Settings from './pages/Settings.jsx'
+import Gallery from './pages/Gallery.jsx'
 
 const NAV = [
   { to: '/', label: 'داشبورد', icon: '▤' },
   { to: '/live', label: 'پایش زنده', icon: '◉' },
+  { to: '/gallery', label: 'گالری قاب کامل', icon: '▦' },
   { to: '/detections', label: 'تاریخچه تردد', icon: '≡' },
   { to: '/cameras', label: 'دوربین‌ها', icon: '⛶' },
   { to: '/watchlist', label: 'لیست سفید / سیاه', icon: '⚑' },
   { to: '/sandbox', label: 'آزمایش تصویر', icon: '⇪' },
+  { to: '/settings', label: 'تنظیمات', icon: '⚙' },
 ]
 
 const TITLES = {
@@ -25,6 +29,8 @@ const TITLES = {
   '/cameras': ['مدیریت دوربین‌ها', 'افزودن RTSP، HTTP، وبکم یا فایل ویدئویی'],
   '/watchlist': ['لیست سفید و سیاه', 'پلاک‌های مجاز و ممنوع برای هشدار آنی'],
   '/sandbox': ['آزمایش تصویر', 'بارگذاری عکس و بررسی خروجی موتور تشخیص'],
+  '/settings': ['تنظیمات', 'آستانه‌های تشخیص پلاک و حروف، و رفتار ثبت تردد'],
+  '/gallery': ['گالری قاب کامل', 'همه تصاویر کامل لحظه تشخیص در یک نگاه'],
 }
 
 const titleFor = (path) =>
@@ -123,6 +129,8 @@ export default function App() {
           <Route path="/watchlist" element={<Watchlist />} />
           <Route path="/sandbox" element={<Sandbox />} />
           <Route path="/detection/:id" element={<DetectionDetail />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="/gallery" element={<Gallery />} />
         </Routes>
       </main>
     </div>

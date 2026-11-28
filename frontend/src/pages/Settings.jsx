@@ -1,0 +1,252 @@
+import { useEffect, useMemo, useState } from 'react'
+import { api, toFa } from '../api'
+
+const ORDER = [
+  'service_zone',
+  'det_conf',
+  'ocr_conf',
+  'min_plate_px',
+  'max_plates',
+  'use_fallback',
+  'dedupe_s',
+  'save_frames',
+  'frame_width',
+]
+
+const GROUPS = {
+  detection: { title: 'تشخیص و خواندن', icon: '◎', hint: 'حساسیت موتور تشخیص پلاک و خواندن حروف' },
+  storage: { title: 'ثبت و ذخیره‌سازی', icon: '▤', hint: 'رفتار سیستم هنگام ثبت یک تردد' },
+}
+
+function Field({ name, spec, value, defaults, onChange, zones }) {
+  if (spec.type === 'enum') {
+    const labels = zones?.labels || {}
+    return (
+      <div className="set-row">
+        <div className="set-info">
+          <div className="set-label">
+            {spec.label}
+            {String(value) !== String(defaults[name]) && <span className="set-dot" />}
+          </div>
+          <div className="set-help">{spec.help}</div>
+        </div>
+        <div className="set-control">
+          <select className="input" style={{ flex: 1 }} value={value} onChange={(e) => onChange(name, e.target.value)}>
+            {(spec.options || []).map((o) => (
+              <option key={o} value={o}>{labels[o] || o}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+    )
+  }
+
+  const isBool = spec.type === 'bool'
+  const changed = String(value) !== String(defaults[name])
+  const pct = (v) => Math.round(Number(v) * 100)
+
+  if (isBool) {
+    return (
+      <div className="set-row">
+        <div className="set-info">
+          <div className="set-label">
+            {spec.label}
+            {changed && <span className="set-dot" title="با پیش‌فرض متفاوت است" />}
+          </div>
+          <div className="set-help">{spec.help}</div>
+        </div>
+        <button
+          type="button"
+          className={'switch' + (Number(value) ? ' on' : '')}
+          onClick={() => onChange(name, Number(value) ? 0 : 1)}
+          aria-pressed={!!Number(value)}
+        >
+          <span className="knob" />
+          <span className="switch-txt">{Number(value) ? 'فعال' : 'غیرفعال'}</span>
+        </button>
+      </div>
+    )
+  }
+
+  const unit = name.endsWith('_px') ? 'px' : name === 'dedupe_s' ? 'ثانیه' : name === 'frame_width' ? 'px' : ''
+  return (
+    <div className="set-row">
+      <div className="set-info">
+        <div className="set-label">
+          {spec.label}
+          {changed && <span className="set-dot" title="با پیش‌فرض متفاوت است" />}
+        </div>
+        <div className="set-help">{spec.help}</div>
+      </div>
+      <div className="set-control">
+        {name === 'det_conf' || name === 'ocr_conf' ? (
+          <>
+            <input
+              className="set-range"
+              type="range"
+              min={spec.min}
+              max={spec.max}
+              step="0.01"
+              value={value}
+              onChange={(e) => onChange(name, Number(e.target.value))}
+            />
+            <input
+              className="input set-num"
+              type="number"
+              step="0.01"
+              min={spec.min}
+              max={spec.max}
+              value={value}
+              onChange={(e) => onChange(name, Number(e.target.value))}
+            />
+            <span className="set-badge">{toFa(pct(value))}٪</span>
+          </>
+        ) : (
+          <>
+            <input
+              className="set-range"
+              type="range"
+              min={spec.min}
+              max={Math.min(spec.max, name === 'dedupe_s' ? 600 : spec.max)}
+              step={name === 'frame_width' ? 80 : name === 'min_plate_px' ? 5 : 1}
+              value={value}
+              onChange={(e) => onChange(name, Number(e.target.value))}
+            />
+            <input
+              className="input set-num"
+              type="number"
+              min={spec.min}
+              max={spec.max}
+              value={value}
+              onChange={(e) => onChange(name, Number(e.target.value))}
+            />
+            <span className="set-badge">{unit || 'عدد'}</span>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export default function Settings() {
+  const [data, setData] = useState(null)
+  const [draft, setDraft] = useState(null)
+  const [saved, setSaved] = useState(null)
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const load = () =>
+    api
+      .settings()
+      .then((d) => {
+        setData(d)
+        setDraft(d.values)
+        setSaved(d.values)
+      })
+      .catch((e) => setErr(e.message))
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  const dirty = useMemo(
+    () => draft && saved && JSON.stringify(draft) !== JSON.stringify(saved),
+    [draft, saved],
+  )
+
+  const set = (k, v) => setDraft((d) => ({ ...d, [k]: v }))
+
+  const save = async () => {
+    setBusy(true)
+    setErr('')
+    setMsg('')
+    try {
+      const r = await api.saveSettings(draft)
+      setDraft(r.values)
+      setSaved(r.values)
+      setMsg('ذخیره شد — روی دوربین‌های در حال اجرا هم بدون ری‌استارت اعمال شد')
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reset = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await api.resetSettings()
+      setDraft(r.values)
+      setSaved(r.values)
+      setMsg('به مقادیر پیش‌فرض بازگشت')
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!draft) return <div className="card"><div className="empty">{err || 'در حال بارگذاری…'}</div></div>
+
+  const spec = data.spec
+  const defaults = data.defaults
+
+  return (
+    <>
+      <div className="spread" style={{ marginBottom: 14 }}>
+        <div className="row">
+          <span className="pill">آستانه پلاک: {toFa(Math.round(draft.det_conf * 100))}٪</span>
+          <span className="pill">آستانه حروف: {toFa(Math.round(draft.ocr_conf * 100))}٪</span>
+          {dirty && <span className="tag amber">تغییرات ذخیره نشده</span>}
+        </div>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn" onClick={reset} disabled={busy}>بازگردانی پیش‌فرض</button>
+          <button className="btn primary" onClick={save} disabled={busy || !dirty}>
+            {busy ? 'در حال ذخیره…' : 'ذخیره تنظیمات'}
+          </button>
+        </div>
+      </div>
+
+      {err && <div className="err">{err}</div>}
+      {msg && <div className="pill" style={{ marginBottom: 12, color: 'var(--green)' }}>{msg}</div>}
+
+      {Object.entries(GROUPS).map(([g, meta]) => (
+        <div className="card" key={g} style={{ marginBottom: 14 }}>
+          <div className="spread" style={{ marginBottom: 6 }}>
+            <div className="section-title">
+              <span style={{ color: 'var(--teal)', marginInlineEnd: 8 }}>{meta.icon}</span>
+              {meta.title}
+            </div>
+            <span className="muted" style={{ fontSize: 11.5 }}>{meta.hint}</span>
+          </div>
+          {ORDER.filter((k) => spec[k]?.group === g).map((k) => (
+            <Field key={k} name={k} spec={spec[k]} value={draft[k]} defaults={defaults} onChange={set} zones={data.zones} />
+          ))}
+        </div>
+      ))}
+
+      <div className="card">
+        <div className="section-title" style={{ marginBottom: 10 }}>راهنمای تنظیم آستانه‌ها</div>
+        <div className="hint" style={{ lineHeight: 2 }}>
+          <b>آستانه تشخیص پلاک</b> پایین‌تر ← کادرهای بیشتری پذیرفته می‌شود (پلاک‌های دور و کم‌نور بیشتر
+          دیده می‌شوند، اما احتمال کادر اشتباه بالا می‌رود). پیشنهاد: ۰.۳ تا ۰.۴ برای گیت، ۰.۵ برای
+          تصاویر تمیز.
+          <br />
+          <b>آستانه خواندن حروف</b> پایین‌تر ← پلاک‌های محو هم خوانده می‌شوند، ولی ممکن است چند حرف اشتباه
+          شود. اگر خطای کاراکتری زیاد دیدی، آن را ۰.۰۵ تا ۰.۱ بالا ببر.
+          <br />
+          <b>منطقه سرویس</b>: برای پلاک‌های ملی «پلاک ملی» را انتخاب کن. اگر دوربین در منطقه آزاد
+          (مثل اروند) است، منطقه را انتخاب کن تا پلاک‌های بدون حرف (۵ رقم + کد منطقه: ۳۳ شخصی،
+          ۳۴ عمومی، ۳۵ دولتی، ۳۶ شخصی ۲، ۳۷ گذر موقت) هم خوانده شوند.
+          <br />
+          <b>حداقل عرض پلاک</b> جلوی ثبت پلاک‌های خیلی کوچک (ماشین‌های دوردست) را می‌گیرد؛ برای دوربین
+          گیت معمولاً ۴۰ تا ۸۰ پیکسل مناسب است.
+          <br />
+          تغییرات همان لحظه روی همه دوربین‌های فعال اعمال می‌شود و بعد از ری‌استارت هم می‌ماند.
+        </div>
+      </div>
+    </>
+  )
+}

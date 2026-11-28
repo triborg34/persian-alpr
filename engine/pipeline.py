@@ -72,17 +72,34 @@ class ALPREngine:
         info["reader"] = self.reader.providers
         return info
 
-    def process_frame(self, frame: np.ndarray, max_plates: int = 8) -> tuple[List[PlateDetection], float]:
+    def process_frame(
+        self,
+        frame: np.ndarray,
+        max_plates: int = 8,
+        det_conf: float | None = None,
+        ocr_conf: float | None = None,
+        min_plate_px: int = 0,
+        use_fallback: bool = True,
+        freezone: str | None = None,
+    ) -> tuple[List[PlateDetection], float]:
+        """Read every plate in one frame.
+
+        Thresholds default to the values the engine was created with, but can be
+        overridden per call so the dashboard can change them at runtime.
+        """
+        det_conf = self.det_conf if det_conf is None else float(det_conf)
+        ocr_conf = self.ocr_conf if ocr_conf is None else float(ocr_conf)
         t0 = time.perf_counter()
         out: List[PlateDetection] = []
-        for box in self.detector.detect(frame, self.det_conf)[:max_plates]:
+        boxes = self.detector.detect(frame, det_conf, use_fallback, min_plate_px)[:max_plates]
+        for box in boxes:
             crop = box.crop(frame)
             if crop.size == 0:
                 continue
-            rd = self.reader.read_best(crop, self.ocr_conf)
-            if not rd.text or rd.confidence < self.ocr_conf:
+            rd = self.reader.read_best(crop, ocr_conf)
+            if not rd.text or rd.confidence < ocr_conf:
                 continue
-            parsed = decode_full(parse_plate(rd.text))
+            parsed = decode_full(parse_plate(rd.text, freezone), freezone)
             out.append(
                 PlateDetection(
                     plate=rd.text,

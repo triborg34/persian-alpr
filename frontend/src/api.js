@@ -42,6 +42,12 @@ export const api = {
   exportUrl: (q = '') => '/api/detections/export.csv' + q,
   snapshotUrl: (name) => '/api/snapshots/' + encodeURIComponent(name),
   detail: (id) => req(`/detections/${id}`),
+  system: () => req('/system'),
+  frames: (limit = 24, cameraId) =>
+    req(`/frames?limit=${limit}` + (cameraId ? `&camera_id=${cameraId}` : '')),
+  settings: () => req('/settings'),
+  saveSettings: (body) => req('/settings', { method: 'PUT', body: JSON.stringify(body) }),
+  resetSettings: () => req('/settings/reset', { method: 'POST' }),
   previewUrl: (id) => `/api/preview/${id}?t=${Date.now()}`,
 }
 
@@ -62,6 +68,13 @@ export const PROVINCES = [
 /** Plate split into its four printed blocks, for styled rendering. */
 export const plateParts = (d) => {
   if (!d) return { p1: '', letter: '', p2: '', region: '' }
+  // free-zone plates: 5-digit serial + zone code, no middle letter
+  if (d.plate_type === 'freezone') {
+    const rawZone = String(d.plate || d.plate_compact || '')
+    const zone = toFa(rawZone.slice(-2))
+    const serial = toFa(d.serial || rawZone.slice(0, -2))
+    return { p1: serial, letter: '', p2: '', region: zone, freezone: true, zoneName: d.zone_name || d.province }
+  }
   if (d.part1 !== undefined || d.letter !== undefined) {
     return {
       p1: toFa(d.part1 || ''),

@@ -11,6 +11,7 @@ import cv2
 
 from backend import db
 from backend.grabber import FreshestFrame
+from backend.settings import store
 from engine import ALPREngine, annotate, imwrite_safe, safe_filename
 
 PREVIEW_W = 720
@@ -54,7 +55,8 @@ class CameraWorker(threading.Thread):
         self.sid = int(cam["id"])
         self.url = str(cam["url"])
         self.fps_limit = float(cam.get("fps_limit") or 4.0)
-        self.conf = float(cam.get("conf") or 0.35)
+        # 0 (or empty) means "follow the global settings page"
+        self.conf_override = float(cam.get("conf") or 0.0)
         self.stop_flag = threading.Event()
         self.status = "idle"
         self.error: Optional[str] = None
@@ -109,18 +111,29 @@ class CameraWorker(threading.Thread):
             self.frames_read += 1
             self.last_frame_ts = now
 
-            dets, ms = self.engine.process_frame(frame, max_plates=6)
+            s = store.get()
+            det_conf = self.conf_override if self.conf_override > 0 else float(s["det_conf"])
+            dets, ms = self.engine.process_frame(
+                frame,
+                max_plates=int(s["max_plates"]),
+                det_conf=det_conf,
+                ocr_conf=float(s["ocr_conf"]),
+                min_plate_px=int(s["min_plate_px"]),
+                use_fallback=bool(s["use_fallback"]),
+                freezone=s.get("service_zone") or "national",
+            )
             vis = annotate(frame, dets) if dets else frame
             self._publish_preview(vis)
 
+            dedupe = float(s["dedupe_s"])
             for d in dets:
                 if not d.parsed.get("valid"):
                     continue
-                if now - self._recent.get(d.plate, 0) < DEDUPE_S:
+                if now - self._recent.get(d.plate, 0) < dedupe:
                     continue
                 self._recent[d.plate] = now
                 self.plates_read += 1
-                self._store(d, ms, vis)
+                self._store(d, ms, vis, s)
 
         self.status = "stopped"
         self._shutdown()
@@ -142,7 +155,7 @@ class CameraWorker(threading.Thread):
             with self.preview_lock:
                 self.preview = buf.tobytes()
 
-    def _store(self, det, ms: float, vis) -> None:
+    def _store(self, det, ms: float, vis, settings: dict | None = None) -> None:
         """Persist the plate crop + the full annotated frame, both with
         ASCII-only filenames (Persian names break cv2.imwrite on Windows)."""
         ts = db.now_iso()
@@ -153,13 +166,17 @@ class CameraWorker(threading.Thread):
             crop_name = None
 
         # full frame, downscaled for storage but keeping the whole scene
-        frame_name = safe_filename(stamp, det.plate, f"cam{self.sid}", "frame")
-        full = vis
-        h, w = full.shape[:2]
-        if w > FRAME_W:
-            full = cv2.resize(full, (FRAME_W, int(h * FRAME_W / w)), interpolation=cv2.INTER_AREA)
-        if not imwrite_safe(os.path.join(db.SNAPSHOT_DIR, frame_name), full, quality=85):
-            frame_name = None
+        frame_name = None
+        s = settings or {}
+        if s.get("save_frames", 1):
+            frame_name = safe_filename(stamp, det.plate, f"cam{self.sid}", "frame")
+            full = vis
+            target_w = int(s.get("frame_width", FRAME_W) or FRAME_W)
+            h, w = full.shape[:2]
+            if w > target_w:
+                full = cv2.resize(full, (target_w, int(h * target_w / w)), interpolation=cv2.INTER_AREA)
+            if not imwrite_safe(os.path.join(db.SNAPSHOT_DIR, frame_name), full, quality=85):
+                frame_name = None
 
         match = db.match_watch(det.plate)
         payload = {
@@ -180,6 +197,7 @@ class CameraWorker(threading.Thread):
             "snapshot": crop_name,
             "frame_snapshot": frame_name,
             "list_match": match,
+            "plate_type": det.parsed.get("plate_type", "national"),
             "latency_ms": ms,
             "bbox": str(list(det.bbox)),
         }
