@@ -121,6 +121,7 @@ class CameraWorker(threading.Thread):
                 min_plate_px=int(s["min_plate_px"]),
                 use_fallback=bool(s["use_fallback"]),
                 freezone=s.get("service_zone") or "national",
+                ocr_model=s.get("ocr_model"),
             )
             vis = annotate(frame, dets) if dets else frame
             self._publish_preview(vis)

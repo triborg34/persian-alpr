@@ -10,6 +10,7 @@ from typing import Any, Dict
 
 from backend import db
 from engine.free_zones import ZONE_CHOICES, zone_label
+from engine.model_registry import DEFAULT_MODEL as DEFAULT_OCR_MODEL, catalog as ocr_catalog, model_ids as ocr_model_ids
 
 # key -> (default, min, max, label, group)
 SPEC: Dict[str, Dict[str, Any]] = {
@@ -37,6 +38,12 @@ SPEC: Dict[str, Dict[str, Any]] = {
         "default": 1, "min": 0, "max": 1, "type": "bool",
         "label": "تشخیص کامیون/شب با مدل دوم", "group": "detection",
         "help": "اجرای مدل پشتیبان وقتی مدل اصلی پلاکی پیدا نکند (کمی کندتر).",
+    },
+    "ocr_model": {
+        "default": DEFAULT_OCR_MODEL, "type": "enum", "options": ocr_model_ids(),
+        "label": "مدل خواندن حروف (OCR)", "group": "detection",
+        "help": "بین مدل‌های موجود سوییچ کنید. Platrix سبک و بدون PyTorch است؛ Hezar پلاک دقت "
+                "هم‌سطح دارد و در بعضی پلاک‌های سخت بهتر عمل می‌کند (نیازمند torch).",
     },
     "service_zone": {
         "default": "national", "type": "enum", "options": ZONE_CHOICES,
@@ -123,6 +130,7 @@ class SettingsStore:
             "spec": {
                 k: {kk: vv for kk, vv in v.items() if kk != "default"} for k, v in SPEC.items()
             },
+            "ocr_models": ocr_catalog(),
             "zones": {
                 "choices": ZONE_CHOICES,
                 "labels": {z: zone_label(z) for z in ZONE_CHOICES},

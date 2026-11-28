@@ -180,7 +180,27 @@ python cli.py stream rtsp://admin:pass@192.168.1.108:554/stream1 --seconds 30
 
 ---
 
-## 5. GPU / TensorRT
+## 5. OCR models — switching at runtime
+
+The character reader is pluggable; pick one in **تنظیمات → مدل خواندن حروف (OCR)** and the engine swaps
+it live (no restart, running cameras keep going). `GET /api/models` lists the catalog with availability.
+
+| id | model | runtime | measured | notes |
+| --- | --- | --- | --- | --- |
+| `platrix` | Dibachain/Platrix CRNN (ONNX) | onnxruntime | **10/10** valid, ~55 ms/img | default, no PyTorch |
+| `hezar_plate` | `hezarai/crnn-fa-license-plate-recognition-v2` | torch + hezar | **10/10** valid, ~85 ms/img | needs ~1 GB of wheels |
+| `hezar_base` | `hezarai/crnn-base-fa-v2` | torch + hezar | 0/10 on plates | general printed text, experiments only |
+
+Measured on the ten reference frames in `samples/img-test/` (valid = the string decodes to a legal
+Iranian layout). Install the optional models with `pip install -r requirements-hezar.txt` (or build the
+image with `--build-arg WITH_HEZAR=1`); without them the options simply show as *unavailable* and the
+engine keeps the ONNX reader.
+
+Both readers emit the same **canonical** plate string (Latin digits, e.g. `81ی32244`) so the database,
+dedupe, search and watchlists behave identically whichever model is active; the UI always renders
+Persian digits.
+
+## 6. GPU / TensorRT
 
 Everything goes through `engine/ort_providers.py`, so switching to a GPU box needs no code change:
 
@@ -206,7 +226,7 @@ Docker with a GPU: `docker compose -f docker-compose.yml -f docker-compose.gpu.y
 | `ALPR_TRT_WORKSPACE_GB` | `2` | TensorRT builder workspace |
 | `ALPR_WARMUP` | `1` | run one dummy frame per model at startup |
 
-## 6. Settings (thresholds) — تنظیمات
+## 7. Settings (thresholds) — تنظیمات
 
 The dashboard has a **تنظیمات** page that edits the runtime thresholds; they are stored in SQLite,
 applied to every running camera immediately (no restart) and survive restarts.
@@ -234,7 +254,7 @@ any value above 0 pins that camera. Engine call sites take the same numbers as k
 (`engine.process_frame(frame, det_conf=..., ocr_conf=..., min_plate_px=..., use_fallback=...)`), so the
 CLI can override them per run too.
 
-## 7. Tuning
+## 8. Tuning
 
 | Env var | Default | Meaning |
 | --- | --- | --- |
@@ -254,7 +274,7 @@ is the main failure mode.
 
 ---
 
-## 8. Tests
+## 9. Tests
 
 ```bash
 python tests/smoke.py     # parser + province/usage tables + engine accuracy/latency on real samples
@@ -265,7 +285,7 @@ Sample frames used for verification live in `samples/img-test/` (models + sample
 
 ---
 
-## 9. Project layout
+## 10. Project layout
 
 ```
 alpr-persian/
@@ -282,10 +302,13 @@ alpr-persian/
 ├── Dockerfile, docker-compose.yml, docker-compose.gpu.yml, run.sh, requirements.txt
 ```
 
-## 10. Free trade-zone plates (مناطق آزاد — e.g. Arvand)
+## 11. Free trade-zone plates (مناطق آزاد — e.g. Arvand)
 
-Free-zone plates are **structurally different from national plates: they carry no middle letter**.
-The plate shows a five-digit serial plus a two-digit zone code, with the zone name on the blue strip.
+Free-zone plates keep the **national layout** — two digits, a middle letter, three digits, and a
+two-digit zone code — but the code belongs to the zone, and the plate is often printed on two lines
+(Persian above, Latin digits below) with the zone name on the blue strip. A real Arvand plate reads
+`۷۷ ب ۵۹۳` with box `۳۳` → `77ب59333`, and the CRNN sometimes returns it without the letter
+(`7759333`); both shapes are accepted.
 Arvand (اروند) uses the published codes:
 
 | Code | Type |
@@ -296,7 +319,8 @@ Arvand (اروند) uses the published codes:
 | ۳۶ | شخصی ۲ |
 | ۳۷ | گذر موقت |
 
-So `4567336` = serial `45673` + Arvand code `36` → «منطقه آزاد اروند · شخصی ۲».
+So `4567336` = serial `45673` + Arvand code `36` → «منطقه آزاد اروند · شخصی ۲», and
+`77ب59333` = `77 · ب · 593 · 33` → «منطقه آزاد اروند · شخصی ۱».
 
 Because codes 33–37 also belong to national regions (تهران/خوزستان/آذربایجان…), the system never guesses:
 set **تنظیمات → منطقه سرویس** to the zone you operate in (`arvand`, `kish`, `qeshm`, `maku`, `aras`,
@@ -307,7 +331,7 @@ unchanged. The code table is data in `engine/free_zones.py`; edit it if your zon
 Other zones' temporary-import codes (Kish 21, Qeshm 25, Maku 47, Aras 58, Anzali 69, Chabahar 81) come
 from the RAHVAR directive and are included.
 
-## 11. Snapshot filenames (why they are ASCII)
+## 12. Snapshot filenames (why they are ASCII)
 
 Files used to be named with the plate itself, e.g. `..._42د61613_1.jpg`. OpenCV's `cv2.imwrite()`
 opens the destination with a narrow (non-UTF-8) path on Windows, so the write silently failed and the
@@ -319,9 +343,10 @@ dashboard showed a **404** for every snapshot while the row still existed in the
   OpenCV's path handling;
 * `resolve_snapshot()` — legacy rows with Persian filenames still resolve, so old databases keep working.
 
-## 12. Limitations & attribution
+## 13. Limitations & attribution
 
-* One plate layout (national plates). Motorcycle, temporary-export and old-style plates are not modelled.
+* Plate layouts modelled: national (`DD L DDD RR`) and free-zone (same layout, zone code, or
+  letter-less `DDDDD RR`). Motorcycle, temporary-export and old-style five-digit plates are not modelled.
 * Heavy rain/snow, plates <50 px wide and severely motion-blurred night frames will be missed rather than
   misread — the confidence gates are there to avoid false positives.
 * Region-code → province mapping follows public regional numbering lists; a few codes were reassigned

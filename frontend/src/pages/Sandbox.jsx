@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, toFa } from '../api'
 import { PlateChip } from './Dashboard.jsx'
 
@@ -8,7 +8,15 @@ export default function Sandbox() {
   const [err, setErr] = useState('')
   const [annotated, setAnnotated] = useState(null)
   const [preview, setPreview] = useState(null)
+  const [model, setModel] = useState(null)
   const fileRef = useRef(null)
+
+  useEffect(() => {
+    api
+      .models()
+      .then((r) => setModel((r.items || []).find((m) => m.id === r.active) || null))
+      .catch(() => {})
+  }, [])
 
   const run = async (file) => {
     setBusy(true)
@@ -50,6 +58,11 @@ export default function Sandbox() {
       </div>
 
       {err && <div className="err" style={{ marginTop: 14 }}>{err}</div>}
+      {model && (
+        <div className="pill" style={{ marginTop: 12 }}>
+          مدل فعال OCR: <b style={{ marginInlineStart: 6 }}>{model.label}</b>
+        </div>
+      )}
 
       {result && (
         <>

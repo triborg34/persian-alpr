@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, toFa } from '../api'
 
 const ORDER = [
+  'ocr_model',
   'service_zone',
   'det_conf',
   'ocr_conf',
@@ -18,7 +19,40 @@ const GROUPS = {
   storage: { title: 'ثبت و ذخیره‌سازی', icon: '▤', hint: 'رفتار سیستم هنگام ثبت یک تردد' },
 }
 
-function Field({ name, spec, value, defaults, onChange, zones }) {
+function Field({ name, spec, value, defaults, onChange, zones, ocrModels }) {
+  if (spec.type === 'enum' && name === 'ocr_model') {
+    const models = ocrModels || []
+    const active = models.find((m) => m.id === value)
+    return (
+      <div className="set-row">
+        <div className="set-info">
+          <div className="set-label">
+            {spec.label}
+            {String(value) !== String(defaults[name]) && <span className="set-dot" />}
+          </div>
+          <div className="set-help">{spec.help}</div>
+          {active && (
+            <div className="set-help" style={{ marginTop: 6 }}>
+              <span className="tag tl">{active.repo}</span>{' '}
+              <span className="tag">{active.speed_ms} ms</span>{' '}
+              <span className="tag">{active.size_mb} MB</span>{' '}
+              <span className="muted">{active.note}</span>
+            </div>
+          )}
+        </div>
+        <div className="set-control">
+          <select className="input" style={{ flex: 1 }} value={value} onChange={(e) => onChange(name, e.target.value)}>
+            {models.map((m) => (
+              <option key={m.id} value={m.id} disabled={!m.available}>
+                {m.label}{m.available ? (m.recommended ? ' ★' : '') : ' — نصب نشده'}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+    )
+  }
+
   if (spec.type === 'enum') {
     const labels = zones?.labels || {}
     return (
@@ -210,6 +244,15 @@ export default function Settings() {
       </div>
 
       {err && <div className="err">{err}</div>}
+      {(() => {
+        const m = (data.ocr_models || []).find((x) => x.id === draft.ocr_model)
+        if (!m || m.available) return null
+        return (
+          <div className="err">
+            مدل «{m.label}» روی این سرور نصب نیست: {m.reason}. تا نصب نشدنش، موتور از مدل پیش‌فرض استفاده می‌کند.
+          </div>
+        )
+      })()}
       {msg && <div className="pill" style={{ marginBottom: 12, color: 'var(--green)' }}>{msg}</div>}
 
       {Object.entries(GROUPS).map(([g, meta]) => (
@@ -222,7 +265,7 @@ export default function Settings() {
             <span className="muted" style={{ fontSize: 11.5 }}>{meta.hint}</span>
           </div>
           {ORDER.filter((k) => spec[k]?.group === g).map((k) => (
-            <Field key={k} name={k} spec={spec[k]} value={draft[k]} defaults={defaults} onChange={set} zones={data.zones} />
+            <Field key={k} name={k} spec={spec[k]} value={draft[k]} defaults={defaults} onChange={set} zones={data.zones} ocrModels={data.ocr_models} />
           ))}
         </div>
       ))}

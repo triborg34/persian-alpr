@@ -26,3 +26,4 @@ shots/
 tools/dev/
 shot.mjs
 .env
+samples/freezone/

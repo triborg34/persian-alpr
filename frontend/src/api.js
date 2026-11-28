@@ -45,6 +45,7 @@ export const api = {
   system: () => req('/system'),
   frames: (limit = 24, cameraId) =>
     req(`/frames?limit=${limit}` + (cameraId ? `&camera_id=${cameraId}` : '')),
+  models: () => req('/models'),
   settings: () => req('/settings'),
   saveSettings: (body) => req('/settings', { method: 'PUT', body: JSON.stringify(body) }),
   resetSettings: () => req('/settings/reset', { method: 'POST' }),

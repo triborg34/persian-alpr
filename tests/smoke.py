@@ -65,6 +65,31 @@ def test_storage() -> None:
     check("persian digits round-trip", to_persian_digits("81V63813").startswith("۸۱"), to_persian_digits("81"))
 
 
+def test_canonical_and_models() -> None:
+    print("canonical digits + OCR model registry")
+    from engine.reader import canonical, normalise_plate
+
+    # regression: the Persian yeh (U+06CC) must survive normalisation. It used to
+    # be stripped, which made every plate containing ی unreadable on every model.
+    check("persian yeh kept", normalise_plate("۸۱ی۳۲۲۴۴") == "۸۱ی۳۲۲۴۴", normalise_plate("۸۱ی۳۲۲۴۴"))
+    check("plate with yeh parses", parse_plate(canonical("۸۱ی۳۲۲۴۴"))["valid"] is True)
+    check("hezar digits -> latin", canonical("۸۱ی۳۲۲۴۴") == "81ی32244", canonical("۸۱ی۳۲۲۴۴"))
+    check("platrix digits unchanged", canonical("81ی32244") == "81ی32244")
+    check("arabic yeh alias accepted", parse_plate(canonical("81ي32244"))["valid"] is True)
+
+    from engine import model_registry
+
+    ids = model_registry.model_ids()
+    check("catalog has 3 models", len(ids) == 3, str(ids))
+    check("default is platrix", model_registry.DEFAULT_MODEL == "platrix")
+    ok, _ = model_registry.available("platrix")
+    check("platrix always available", ok)
+    ok_h, why_h = model_registry.available("hezar_plate")
+    check("hezar availability reported", isinstance(ok_h, bool), f"{ok_h} {why_h[:40]}")
+    catalog = model_registry.catalog()
+    check("catalog carries availability", all("available" in m and "repo" in m for m in catalog))
+
+
 def test_freezones() -> None:
     print("free zones (Arvand)")
     from engine.free_zones import zone_for_code, zone_label
@@ -136,6 +161,7 @@ if __name__ == "__main__":
     test_storage()
     test_settings()
     test_freezones()
+    test_canonical_and_models()
     test_engine()
     print()
     if FAILS:

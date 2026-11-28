@@ -19,11 +19,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY requirements.txt ./
+COPY requirements.txt requirements-hezar.txt ./
 ARG ORT_PACKAGE=onnxruntime
+# set WITH_HEZAR=1 to also install the optional PyTorch/Hezar OCR models (~1 GB)
+ARG WITH_HEZAR=0
 RUN pip install --no-cache-dir -r requirements.txt \
     && if [ "$ORT_PACKAGE" != "onnxruntime" ]; then \
          pip uninstall -y onnxruntime && pip install --no-cache-dir "$ORT_PACKAGE"; \
+       fi \
+    && if [ "$WITH_HEZAR" = "1" ]; then \
+         pip install --no-cache-dir -r requirements-hezar.txt; \
        fi
 
 COPY engine/ ./engine/

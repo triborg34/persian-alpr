@@ -96,6 +96,29 @@ MIGRATIONS = {
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
+    # canonical Latin digits in stored plates (models emit different digit scripts)
+    flag = conn.execute("SELECT value FROM settings WHERE key='migrated_digit_script'").fetchone()
+    if not flag:
+        try:
+            from engine.reader import to_latin_digits
+
+            rows = conn.execute("SELECT id, plate, part1, part2, region FROM detections").fetchall()
+            for r in rows:
+                conn.execute(
+                    "UPDATE detections SET plate=?, part1=?, part2=?, region=? WHERE id=?",
+                    (
+                        to_latin_digits(r["plate"]), to_latin_digits(r["part1"] or ""),
+                        to_latin_digits(r["part2"] or ""), to_latin_digits(r["region"] or ""), r["id"],
+                    ),
+                )
+            for w in conn.execute("SELECT id, plate FROM watchlist").fetchall():
+                conn.execute("UPDATE watchlist SET plate=? WHERE id=?", (to_latin_digits(w["plate"]), w["id"]))
+            conn.execute(
+                "INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES('migrated_digit_script','1',?)",
+                (now_iso(),),
+            )
+        except Exception:
+            pass
     # per-camera conf now means "override"; 0.35 was the old hardcoded default
     flag = conn.execute("SELECT value FROM settings WHERE key='migrated_camera_conf'").fetchone()
     if not flag:

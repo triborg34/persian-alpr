@@ -49,6 +49,7 @@ async def lifespan(app: FastAPI):
         MODELS,
         det_conf=float(os.environ.get("ALPR_DET_CONF", "0.35")),
         ocr_conf=float(os.environ.get("ALPR_OCR_CONF", "0.45")),
+        ocr_model=settings_store.get().get("ocr_model"),
     )
     manager = CameraManager(engine)
     manager.start_all_enabled()
@@ -125,6 +126,7 @@ def _det_to_payload(d, ms: float) -> dict:
 
 class SettingsPatch(BaseModel):
     service_zone: str | None = None
+    ocr_model: str | None = None
     det_conf: float | None = None
     ocr_conf: float | None = None
     min_plate_px: int | None = None
@@ -133,6 +135,17 @@ class SettingsPatch(BaseModel):
     dedupe_s: int | None = None
     save_frames: bool | int | None = None
     frame_width: int | None = None
+
+
+@app.get("/api/models")
+def models() -> dict:
+    from engine import ocr_catalog
+
+    return {
+        "active": engine.ocr_model if engine else None,
+        "running": engine.providers() if engine else None,
+        "items": ocr_catalog(),
+    }
 
 
 @app.get("/api/settings")
@@ -179,6 +192,7 @@ async def recognize(file: UploadFile = File(...), save: bool = Query(default=Fal
         min_plate_px=int(s["min_plate_px"]),
         use_fallback=bool(s["use_fallback"]),
         freezone=s.get("service_zone") or "national",
+        ocr_model=s.get("ocr_model"),
     )
     payload = [_det_to_payload(d, ms) for d in dets]
     if save:
@@ -241,6 +255,7 @@ async def recognize_annotated(file: UploadFile = File(...)) -> Response:
         min_plate_px=int(s["min_plate_px"]),
         use_fallback=bool(s["use_fallback"]),
         freezone=s.get("service_zone") or "national",
+        ocr_model=s.get("ocr_model"),
     )
     ok, buf = cv2.imencode(".jpg", annotate(img, dets), [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     return Response(buf.tobytes(), media_type="image/jpeg", headers={"X-Plates": str(len(dets))})
@@ -493,7 +508,9 @@ def post_watch(w: WatchIn) -> dict:
     parsed = decode_full(parse_plate(w.plate))
     if not w.plate.strip():
         raise HTTPException(400, "plate required")
-    wid = db.add_watch(w.plate.strip(), w.name, w.list_type, w.note)
+    from engine.reader import canonical
+
+    wid = db.add_watch(canonical(w.plate) or w.plate.strip(), w.name, w.list_type, w.note)
     return {"id": wid, "parsed": parsed}
 
 

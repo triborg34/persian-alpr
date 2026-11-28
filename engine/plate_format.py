@@ -97,6 +97,20 @@ def decode_full(parsed: dict, freezone: str | None = None) -> dict:
     from .free_zones import zone_for_code, zone_usage
 
     parsed = dict(parsed)
+    # Free-zone plates use the national layout (2 digits + letter + 3 digits + code)
+    # but their 2-digit code belongs to the zone, e.g. Arvand 33-37. When the
+    # operator selected that zone, label the plate as free-zone.
+    if (
+        parsed.get("plate_type") == "national"
+        and freezone
+        and freezone != "national"
+        and parsed.get("region") in {c for c in (zone_for_code(parsed.get("region", ""), freezone) or {}).get("codes", set())}
+    ):
+        zone = zone_for_code(parsed.get("region", ""), freezone)
+        parsed["plate_type"] = "freezone"
+        parsed["zone_id"] = zone["id"]
+        parsed["zone_name"] = zone["name"]
+        parsed["serial"] = parsed.get("compact", "")[:5]
     if parsed.get("plate_type") == "freezone":
         zone = zone_for_code(parsed.get("region", ""), freezone or parsed.get("zone_id"))
         parsed["province"] = zone["name"] if zone else "منطقه آزاد"

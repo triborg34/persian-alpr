@@ -1,0 +1,5 @@
+# Optional: alternative PyTorch/Hezar OCR models (see Settings -> مدل خواندن حروف).
+# Adds ~1 GB to the install. Without it the dashboard simply marks those models
+# as unavailable and keeps using the ONNX (Platrix) reader.
+torch==2.14.1
+hezar==0.44.0

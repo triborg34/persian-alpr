@@ -68,7 +68,7 @@ class PlateReader:
         x = reader_input(crop_bgr, variant)
         logits = self.sess.run(None, {self.in_name: x})[0]
         raw, conf = _ctc_greedy(logits[0], self.labels)
-        return PlateRead(text=normalise_plate(raw), raw=raw, confidence=conf)
+        return PlateRead(text=canonical(raw), raw=raw, confidence=conf)
 
     def read_best(self, crop_bgr: np.ndarray, min_conf: float = 0.45) -> PlateRead:
         """Default read; if the string is not a valid Iranian layout, try two
@@ -94,7 +94,23 @@ class PlateReader:
 
 
 # ---------------------------------------------------------------- normalisation
-_NON_PLATE = re.compile(r"[^0-9۰-۹ابپتجچحخدذرزژسشصضطظعغفقکگلمنو هءآأئؤيةى]")
+# Every character a plate may legally contain. Built from explicit code points
+# instead of a hand-typed regex: an earlier version silently dropped the Persian
+# yeh (U+06CC) because the typed range contained the Arabic yeh (U+064A) instead,
+# which made every plate ending in ی unreadable.
+PLATE_LETTERS = "ابپتجچحخدذرزژسشصضطظعغفقکگلمنوهی"
+LETTER_ALIASES = "يكى"          # Arabic yeh / kaf / alef-maksura written on some plates
+EXTRA = "ءآأئؤ"
+
+_ALLOWED = set(
+    "0123456789"
+    + PERSIAN_DIGITS
+    + PLATE_LETTERS
+    + LETTER_ALIASES
+    + EXTRA
+    + " "
+)
+_NON_PLATE = re.compile("[^" + re.escape("".join(sorted(_ALLOWED))) + "]")
 
 
 def to_latin_digits(s: str) -> str:
@@ -114,6 +130,16 @@ def normalise_plate(raw: str) -> str:
     s = raw.replace(" ", "").replace("\u200c", "")
     s = _NON_PLATE.sub("", s)
     return s.strip()
+
+
+def canonical(text: str) -> str:
+    """Storage form of a plate: normalised, Latin digits.
+
+    Models disagree on digit script (Platrix emits 0-9, Hezar emits ۰-۹), so the
+    canonical form keeps the database, dedupe, search and watchlists consistent.
+    Display always re-renders Persian digits.
+    """
+    return to_latin_digits(normalise_plate(text))
 
 
 def parse_plate(text: str, freezone: str | None = None) -> dict:

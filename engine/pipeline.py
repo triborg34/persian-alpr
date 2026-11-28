@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from .detector import PlateBox, PlateDetector
+from . import model_registry
 from .ort_providers import active_providers
 from .plate_format import decode_full
 from .reader import PlateReader, parse_plate, pretty, to_persian_digits
@@ -39,18 +40,36 @@ class ALPREngine:
         det_conf: float = 0.35,
         ocr_conf: float = 0.45,
         threads: int = 0,
+        ocr_model: str = model_registry.DEFAULT_MODEL,
     ):
         self.detector = PlateDetector(
             f"{model_dir}/plate_yolo.onnx",
             fallback_path=f"{model_dir}/plate_yolo_fallback.onnx",
             threads=threads,
         )
-        self.reader = PlateReader(
-            f"{model_dir}/ocr_crnn.onnx", f"{model_dir}/ocr_crnn.labels.json", threads=threads
-        )
+        self.model_dir = model_dir
+        self.threads = threads
+        self.ocr_model = ocr_model if model_registry.preload(ocr_model, model_dir, threads) else model_registry.DEFAULT_MODEL
+        self.reader = model_registry.build(self.ocr_model, model_dir, threads)
+        self._reader_lock = __import__("threading").Lock()
         self.det_conf = det_conf
         self.ocr_conf = ocr_conf
         self._warmup()
+
+    # ----------------------------------------------------------- model switch
+    def set_ocr_model(self, model_id: str) -> bool:
+        """Switch the OCR model live; keeps the working one on failure."""
+        if not model_id or model_id == self.ocr_model:
+            return True
+        with self._reader_lock:
+            try:
+                reader = model_registry.build(model_id, self.model_dir, self.threads)
+            except Exception as exc:
+                print(f"[alpr] keeping {self.ocr_model}: {exc}")
+                return False
+            self.reader = reader
+            self.ocr_model = model_id
+            return True
 
     def _warmup(self) -> None:
         """Build TensorRT engines / CUDA kernels once at startup instead of on
@@ -70,6 +89,7 @@ class ALPREngine:
         info = active_providers()
         info["detector"] = self.detector.providers
         info["reader"] = self.reader.providers
+        info["ocr_model"] = self.ocr_model
         return info
 
     def process_frame(
@@ -81,12 +101,15 @@ class ALPREngine:
         min_plate_px: int = 0,
         use_fallback: bool = True,
         freezone: str | None = None,
+        ocr_model: str | None = None,
     ) -> tuple[List[PlateDetection], float]:
         """Read every plate in one frame.
 
         Thresholds default to the values the engine was created with, but can be
         overridden per call so the dashboard can change them at runtime.
         """
+        if ocr_model and ocr_model != self.ocr_model:
+            self.set_ocr_model(ocr_model)
         det_conf = self.det_conf if det_conf is None else float(det_conf)
         ocr_conf = self.ocr_conf if ocr_conf is None else float(ocr_conf)
         t0 = time.perf_counter()
