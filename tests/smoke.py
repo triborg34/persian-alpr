@@ -66,6 +66,7 @@ def test_storage() -> None:
 
 
 def test_canonical_and_models() -> None:
+    import os
     print("canonical digits + OCR model registry")
     from engine.reader import canonical, normalise_plate
 
@@ -88,6 +89,17 @@ def test_canonical_and_models() -> None:
     check("hezar availability reported", isinstance(ok_h, bool), f"{ok_h} {why_h[:40]}")
     catalog = model_registry.catalog()
     check("catalog carries availability", all("available" in m and "repo" in m for m in catalog))
+    check("catalog reports source", all("source" in m for m in catalog))
+    check("hezar source is local or hub",
+          model_registry.source_of("hezar_plate") in ("local", "hub"),
+          model_registry.source_of("hezar_plate"))
+    os.environ["ALPR_OFFLINE"] = "1"
+    saved = model_registry.local_path("hezar_plate")
+    check("offline mode detected", model_registry.offline_mode() is True)
+    if not saved:
+        ok_off, why_off = model_registry.available("hezar_plate")
+        check("offline blocks unfetched model", ok_off is False, why_off[:40])
+    del os.environ["ALPR_OFFLINE"]
 
 
 def test_freezones() -> None:

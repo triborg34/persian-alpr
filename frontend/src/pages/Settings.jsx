@@ -36,6 +36,16 @@ function Field({ name, spec, value, defaults, onChange, zones, ocrModels }) {
               <span className="tag tl">{active.repo}</span>{' '}
               <span className="tag">{active.speed_ms} ms</span>{' '}
               <span className="tag">{active.size_mb} MB</span>{' '}
+              {active.kind === 'hezar' && (
+                active.offline_ready
+                  ? <span className="tag green">روی دیسک — آفلاین</span>
+                  : <span className="tag amber">از اینترنت لود می‌شود</span>
+              )}{' '}
+              {active.kind === 'hezar' && !active.offline_ready && (
+                <span className="muted" style={{ fontSize: 11 }}>
+                  برای اجرای آفلاین: <code>python scripts/fetch_hezar.py</code>
+                </span>
+              )}{' '}
               <span className="muted">{active.note}</span>
             </div>
           )}

@@ -12,8 +12,31 @@ must never break a running camera).
 """
 from __future__ import annotations
 
+import os
 import threading
 from typing import Any, Dict, List, Optional
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+HEZAR_DIR = os.path.join(ROOT, "models", "hezar")
+
+
+def offline_mode() -> bool:
+    """ALPR_OFFLINE=1 (or HF_HUB_OFFLINE=1) forbids any network access."""
+    return any(
+        os.environ.get(k, "").strip().lower() in ("1", "true", "yes")
+        for k in ("ALPR_OFFLINE", "HF_HUB_OFFLINE")
+    )
+
+
+def local_path(model_id: str) -> Optional[str]:
+    """Directory of a previously fetched model (scripts/fetch_hezar.py), if valid."""
+    d = os.path.join(HEZAR_DIR, model_id)
+    if not os.path.isdir(d):
+        return None
+    files = os.listdir(d)
+    weights = any(f in files for f in ("model.pt", "model.safetensors", "pytorch_model.bin"))
+    config = any(f in files for f in ("model_config.yaml", "config.yaml", "config.json"))
+    return d if (weights and config) else None
 
 CATALOG: List[Dict[str, Any]] = [
     {
@@ -72,18 +95,38 @@ def available(model_id: str) -> tuple[bool, str]:
         return False, "مدل ناشناخته"
     if m["kind"] == "onnx":
         return True, ""
+
     from .hezar_reader import hezar_available
 
     if not hezar_available():
         return False, "torch/hezar نصب نیست (requirements-hezar.txt)"
+    if local_path(model_id):
+        return True, ""
+    if offline_mode():
+        return False, "حالت آفلاین روشن است و این مدل دانلود نشده (scripts/fetch_hezar.py)"
     return True, ""
+
+
+def source_of(model_id: str) -> str:
+    m = _BY_ID.get(model_id) or {}
+    if m.get("kind") != "hezar":
+        return "bundled"
+    return "local" if local_path(model_id) else "hub"
 
 
 def catalog() -> List[Dict[str, Any]]:
     out = []
     for m in CATALOG:
         ok, why = available(m["id"])
-        out.append({**m, "available": ok, "reason": why})
+        out.append(
+            {
+                **m,
+                "available": ok,
+                "reason": why,
+                "source": source_of(m["id"]),
+                "offline_ready": bool(local_path(m["id"])) if m["kind"] == "hezar" else True,
+            }
+        )
     return out
 
 
@@ -102,7 +145,8 @@ def build(model_id: str, model_dir: str, threads: int = 0):
         else:
             from .hezar_reader import HezarPlateReader
 
-            reader = HezarPlateReader(m["repo"])
+            local = local_path(model_id)
+            reader = HezarPlateReader(m["repo"], local_dir=local)
         _CACHE[model_id] = reader
         print(f"[alpr] ocr model = {model_id} ({m['repo']})")
         return reader

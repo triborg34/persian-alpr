@@ -162,9 +162,27 @@ def put_settings(patch: SettingsPatch) -> dict:
         raise HTTPException(400, "آستانه تشخیص پلاک باید بین ۰.۰۵ و ۰.۹۵ باشد")
     if "ocr_conf" in data and not (0.05 <= float(data["ocr_conf"]) <= 0.99):
         raise HTTPException(400, "آستانه حروف باید بین ۰.۰۵ و ۰.۹۹ باشد")
+    # apply an OCR model change immediately (otherwise it only takes effect when
+    # the next frame is processed, and the UI would show the old model)
+    model_note = None
+    if "ocr_model" in data and engine is not None:
+        from engine import model_registry
+
+        ok, why = model_registry.available(data["ocr_model"])
+        if not ok:
+            raise HTTPException(400, f"این مدل قابل استفاده نیست: {why}")
+        if not engine.set_ocr_model(data["ocr_model"]):
+            raise HTTPException(500, "بارگذاری مدل جدید ناموفق بود؛ مدل قبلی فعال ماند")
+        model_note = f"{data['ocr_model']} → {engine.providers().get('reader')}"
+
     updated = settings_store.update(data)
     bus.publish({"type": "settings", "data": updated})
-    return {"ok": True, "values": updated, "defaults": settings_store.defaults()}
+    return {
+        "ok": True,
+        "values": updated,
+        "defaults": settings_store.defaults(),
+        "engine": model_note,
+    }
 
 
 @app.post("/api/settings/reset")

@@ -196,6 +196,24 @@ Iranian layout). Install the optional models with `pip install -r requirements-h
 image with `--build-arg WITH_HEZAR=1`); without them the options simply show as *unavailable* and the
 engine keeps the ONNX reader.
 
+### Running fully offline (air-gapped)
+
+```bash
+pip install -r requirements-hezar.txt          # torch + hezar (once, with internet)
+python scripts/fetch_models.py --with-hezar    # ONNX weights + Hezar checkpoints -> ./models
+python scripts/fetch_hezar.py --check          # what is on disk
+python scripts/fetch_hezar.py --verify         # load each model with the network switched off
+ALPR_OFFLINE=1 ./run.sh                        # engine never touches the network
+```
+
+`scripts/fetch_hezar.py` copies each checkpoint (weights, `model_config.yaml`, preprocessor config)
+into `models/hezar/<model_id>` plus a `hezar_manifest.json` (repo, revision, file list, size). The
+registry is **local-first**: when that directory exists the reader loads it with
+`Model.load(path, load_locally=True)` and never contacts the Hub (~0.1 s cold start). With
+`ALPR_OFFLINE=1` (or `HF_HUB_OFFLINE=1`) any model that was not fetched is reported as unavailable
+instead of silently trying the network. The Settings page marks each model
+«روی دیسک — آفلاین» or «از اینترنت لود میشود». Downloads are gitignored (`models/hezar/`).
+
 Both readers emit the same **canonical** plate string (Latin digits, e.g. `81ی32244`) so the database,
 dedupe, search and watchlists behave identically whichever model is active; the UI always renders
 Persian digits.
@@ -225,6 +243,7 @@ Docker with a GPU: `docker compose -f docker-compose.yml -f docker-compose.gpu.y
 | `ALPR_TRT_FP16` | `1` | half precision TensorRT engines |
 | `ALPR_TRT_WORKSPACE_GB` | `2` | TensorRT builder workspace |
 | `ALPR_WARMUP` | `1` | run one dummy frame per model at startup |
+| `ALPR_OFFLINE` | `0` | never touch the network; only locally fetched models are offered |
 
 ## 7. Settings (thresholds) — تنظیمات
 
@@ -296,7 +315,7 @@ alpr-persian/
 ├── models/          ONNX weights (downloaded)
 ├── data/            alpr.db, snapshots/, demo_gate.mp4
 ├── samples/         reference frames
-├── scripts/         fetch_models.py, trt_build.py
+├── scripts/         fetch_models.py, fetch_hezar.py, trt_build.py
 ├── tests/smoke.py
 ├── cli.py           batch image/video/stream CLI
 ├── Dockerfile, docker-compose.yml, docker-compose.gpu.yml, run.sh, requirements.txt

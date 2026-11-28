@@ -14,6 +14,7 @@ the packages are missing.
 """
 from __future__ import annotations
 
+import os
 import threading
 from typing import List, Optional
 
@@ -40,13 +41,18 @@ class HezarPlateReader:
 
     kind = "hezar"
 
-    def __init__(self, repo_id: str, device: Optional[str] = None):
+    def __init__(self, repo_id: str, device: Optional[str] = None, local_dir: Optional[str] = None):
         if not hezar_available():
             raise RuntimeError("hezar/torch نصب نیست — pip install -r requirements-hezar.txt")
         from hezar.models import Model
 
         self.repo_id = repo_id
-        self.model = Model.load(repo_id)
+        self.local_dir = local_dir
+        if local_dir and os.path.isdir(local_dir):
+            # offline path: everything already on disk, no hub access
+            self.model = Model.load(local_dir, load_locally=True)
+        else:
+            self.model = Model.load(repo_id)
         cfg = self.model.config
         self.id2label = dict(cfg.id2label)
         self.blank_id = int(cfg.blank_id)
@@ -147,7 +153,7 @@ class HezarPlateReader:
 
     @property
     def providers(self) -> list:
-        return [f"hezar:{self.repo_id}"]
+        return [f"hezar:{self.local_dir or self.repo_id}"]
 
     def close(self) -> None:
         self.model = None

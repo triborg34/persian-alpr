@@ -27,3 +27,6 @@ tools/dev/
 shot.mjs
 .env
 samples/freezone/
+
+# fetched PyTorch/Hezar OCR models (scripts/fetch_hezar.py)
+models/hezar/

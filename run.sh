@@ -15,7 +15,11 @@ for m in ("fastapi","uvicorn","onnxruntime","cv2","numpy","multipart","huggingfa
 EOF
 
 echo "==> fetching models"
-$PY scripts/fetch_models.py
+if [ "${ALPR_FETCH_HEZAR:-0}" = "1" ]; then
+  $PY scripts/fetch_models.py --with-hezar
+else
+  $PY scripts/fetch_models.py
+fi
 
 if [ "$MODE" = "dev" ]; then
   echo "==> dev mode: vite on :5173, api on :$PORT"
@@ -26,6 +30,10 @@ fi
 if [ ! -d frontend/dist ]; then
   echo "==> building dashboard"
   (cd frontend && npm install --no-audit --no-fund && npm run build)
+fi
+
+if [ "${ALPR_OFFLINE:-0}" = "1" ]; then
+  echo "==> ALPR_OFFLINE=1: no network access will be attempted by the engine"
 fi
 
 echo "==> serving on http://0.0.0.0:$PORT  (dashboard at /)"
