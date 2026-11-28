@@ -239,6 +239,14 @@ and cached in `ALPR_TRT_CACHE` (`data/trt-cache`), FP16 by default (`ALPR_TRT_FP
 Docker with a GPU: `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build`
 (needs the NVIDIA driver + nvidia-container-toolkit on the host).
 
+**Windows:** full walkthrough (venv, `onnxruntime-gpu`, CUDA/cuDNN/TensorRT paths, `run.ps1 -Gpu`,
+engine warm-up, troubleshooting table) in **[docs/WINDOWS.md](docs/WINDOWS.md)**:
+
+```powershell
+python scripts/check_gpu.py     # what can this machine actually do?
+.\run.ps1 -Gpu                  # ALPR_PROVIDER=auto for that process, then start
+```
+
 | Env var | Default | Meaning |
 | --- | --- | --- |
 | `ALPR_PROVIDER` | `auto` | `auto` \| `tensorrt` \| `cuda` \| `cpu` |

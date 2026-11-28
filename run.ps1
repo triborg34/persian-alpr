@@ -1,0 +1,71 @@
+# Persian ALPR launcher for Windows (PowerShell)
+#
+#   .\run.ps1                  # CPU, http://localhost:8088
+#   .\run.ps1 -Gpu             # attach the GPU (needs onnxruntime-gpu, see docs/WINDOWS.md)
+#   .\run.ps1 -Provider cuda   # force CUDA instead of TensorRT
+#   .\run.ps1 -Port 9000 -Dev  # other port, vite dev server on :5173
+#
+# If PowerShell blocks the script once, allow it for this session:
+#   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
+param(
+    [switch]$Gpu,
+    [ValidateSet("auto", "tensorrt", "cuda", "cpu", "")]
+    [string]$Provider = "",
+    [int]$Port = 8088,
+    [switch]$Dev
+)
+
+$ErrorActionPreference = "Stop"
+Set-Location (Split-Path -Parent $MyInvocation.MyCommand.Path)
+
+$py = if (Test-Path ".\.venv\Scripts\python.exe") { ".\.venv\Scripts\python.exe" } else { "python" }
+Write-Host "==> python: $py" -ForegroundColor Cyan
+& $py -c "import sys; print(sys.version.split()[0])"
+
+Write-Host "==> checking packages" -ForegroundColor Cyan
+& $py -c "import fastapi, uvicorn, onnxruntime" 2>$null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "    installing requirements…" -ForegroundColor Yellow
+    & $py -m pip install -r requirements.txt
+}
+
+if ($Gpu) {
+    Write-Host "==> GPU check" -ForegroundColor Cyan
+    & $py scripts/check_gpu.py
+    if (-not $Provider) { $Provider = "auto" }
+}
+
+if ($Provider) {
+    $env:ALPR_PROVIDER = $Provider
+    Write-Host "==> ALPR_PROVIDER=$Provider" -ForegroundColor Green
+}
+
+Write-Host "==> fetching models" -ForegroundColor Cyan
+if ($env:ALPR_FETCH_HEZAR -eq "1") {
+    & $py scripts/fetch_models.py --with-hezar
+} else {
+    & $py scripts/fetch_models.py
+}
+
+if ($Dev) {
+    Write-Host "==> dev mode: vite :5173 + api :$Port" -ForegroundColor Cyan
+    Start-Process -FilePath "cmd.exe" -ArgumentList "/c cd frontend && npm install && npm run dev"
+    & $py -m uvicorn backend.main:app --host 0.0.0.0 --port $Port --reload
+    exit
+}
+
+if (-not (Test-Path "frontend\dist\index.html")) {
+    Write-Host "==> building dashboard" -ForegroundColor Cyan
+    Push-Location frontend
+    npm install --no-audit --no-fund
+    npm run build
+    Pop-Location
+}
+
+Write-Host ""
+Write-Host "==> serving on http://localhost:$Port  (dashboard at /)" -ForegroundColor Green
+Write-Host "    provider = $(if ($env:ALPR_PROVIDER) { $env:ALPR_PROVIDER } else { 'auto (cpu here)' })"
+Write-Host "    check   -> http://localhost:$Port/api/health  (look at compute.sessions)"
+Write-Host ""
+& $py -m uvicorn backend.main:app --host 0.0.0.0 --port $Port
