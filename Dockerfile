@@ -20,7 +20,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+ARG ORT_PACKAGE=onnxruntime
+RUN pip install --no-cache-dir -r requirements.txt \
+    && if [ "$ORT_PACKAGE" != "onnxruntime" ]; then \
+         pip uninstall -y onnxruntime && pip install --no-cache-dir "$ORT_PACKAGE"; \
+       fi
 
 COPY engine/ ./engine/
 COPY backend/ ./backend/

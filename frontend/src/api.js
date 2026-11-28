@@ -41,6 +41,7 @@ export const api = {
   },
   exportUrl: (q = '') => '/api/detections/export.csv' + q,
   snapshotUrl: (name) => '/api/snapshots/' + encodeURIComponent(name),
+  detail: (id) => req(`/detections/${id}`),
   previewUrl: (id) => `/api/preview/${id}?t=${Date.now()}`,
 }
 
@@ -56,6 +57,34 @@ export const PROVINCES = [
   'سمنان', 'یزد', 'قم', 'لرستان', 'کردستان', 'چهارمحال و بختیاری', 'کهگیلویه و بویراحمد',
   'اردبیل', 'ایلام',
 ]
+
+/** Compact Iranian plate string, e.g. 14ق34214 (digits in Persian form). */
+/** Plate split into its four printed blocks, for styled rendering. */
+export const plateParts = (d) => {
+  if (!d) return { p1: '', letter: '', p2: '', region: '' }
+  if (d.part1 !== undefined || d.letter !== undefined) {
+    return {
+      p1: toFa(d.part1 || ''),
+      letter: d.letter || '',
+      p2: toFa(d.part2 || ''),
+      region: toFa(d.region || ''),
+    }
+  }
+  const raw = String(d.plate || d.plate_compact || '')
+  const latin = raw.replace(/[۰-۹]/g, (c) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(c))
+  const m = latin.match(/^(\d*)([^\d]*)(\d*)(\d{2})$/)
+  if (!m) return { p1: '', letter: raw, p2: '', region: '' }
+  return { p1: toFa(m[1]), letter: m[2], p2: toFa(m[3]), region: toFa(m[4]) }
+}
+
+export const compactPlate = (d) => {
+  if (!d) return '—'
+  const parts = d.part1 !== undefined ? [d.part1, d.letter, d.part2, d.region] : null
+  const raw = parts && parts.some((x) => x)
+    ? parts.map((x) => x || '').join('')
+    : String(d.plate || d.plate_compact || '')
+  return toFa(raw)
+}
 
 export const toFa = (n) =>
   String(n ?? '').replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d])

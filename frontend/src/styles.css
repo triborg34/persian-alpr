@@ -165,7 +165,12 @@ tbody tr:last-child td { border-bottom: none; }
 .plate-chip {
   display: inline-block; padding: 4px 9px; border-radius: 7px;
   background: #f2f4f7; color: #10151c; font-weight: 700;
-  letter-spacing: 0.3px; direction: rtl; white-space: nowrap;
+  letter-spacing: 0.3px; white-space: nowrap;
+  /* Iranian plates read left-to-right: 14 ق 342 14.
+     isolate keeps the RTL page from reordering digits and letters. */
+  /* isolate-override: exact left-to-right glyph order (14 ق 342 14),
+     immune to Arabic/Persian bidi reordering inside an RTL page */
+  direction: ltr; unicode-bidi: isolate-override; text-align: center;
   border: 1px solid #cfd6de;
 }
 .plate-chip.dark { background: #0f1a24; color: #cfe9e4; border-color: #22404a; }
@@ -258,3 +263,60 @@ code {
   .main { padding: 16px 14px 90px; }
   .cards-4 { grid-template-columns: 1fr; }
 }
+
+
+/* ------------------------------------------------------- plate detail page */
+.plate-link { display: inline-block; }
+.plate-link:hover .plate-chip { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.14); }
+
+.plate-chip.big { font-size: 20px; padding: 7px 14px; border-radius: 9px; }
+.plate-chip { transition: 0.15s; }
+
+.detail-hero {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px;
+  background: linear-gradient(135deg, rgba(20, 184, 166, 0.10), transparent 55%), linear-gradient(180deg, var(--panel), var(--panel-2));
+  border: 1px solid rgba(20, 184, 166, 0.22);
+}
+.plate-hero {
+  font-size: 40px; font-weight: 700; letter-spacing: 1px; line-height: 1.25;
+  color: #eafffb; direction: ltr; unicode-bidi: isolate-override; text-align: right;
+  text-shadow: 0 2px 18px rgba(20, 184, 166, 0.35);
+}
+.detail-hero-img {
+  background: #060a0f; border: 1px solid var(--line); border-radius: 10px;
+  padding: 6px; cursor: zoom-in; min-width: 220px; max-width: 44%;
+  display: grid; place-items: center; min-height: 92px;
+}
+.detail-hero-img img { width: 100%; max-height: 150px; object-fit: contain; border-radius: 6px; }
+
+.detail-grid { grid-template-columns: 1.35fr 1fr; margin-top: 14px; }
+.frame-wrap {
+  background: #060a0f; border: 1px solid var(--line); border-radius: 10px;
+  overflow: hidden; cursor: zoom-in; display: block; align-self: start;
+}
+.frame-wrap img { width: 100%; display: block; }
+
+.kv { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 7px 0; border-bottom: 1px dashed #1b2836; font-size: 12.8px; }
+.kv:last-child { border-bottom: none; }
+.kv-k { color: var(--muted); white-space: nowrap; }
+.kv-v { text-align: left; font-weight: 700; direction: rtl; unicode-bidi: plaintext; }
+
+@media (max-width: 1080px) {
+  .detail-grid { grid-template-columns: 1fr; }
+  .detail-hero { flex-direction: column; align-items: stretch; }
+  .detail-hero-img { max-width: 100%; }
+  .plate-hero { font-size: 32px; }
+}
+
+
+/* --------------------------------------------------- plate block styling */
+.plate-chip .pp-letter { color: #0f766e; margin: 0 1px; }
+.plate-chip.dark .pp-letter { color: #5eead4; }
+.plate-chip .pp-region { color: #64748b; margin-inline-start: 5px; padding-inline-start: 5px;
+  border-inline-start: 1px solid #cbd5e1; }
+.plate-chip.dark .pp-region { color: #7c93a8; border-inline-start-color: #2a3b4d; }
+
+.plate-hero .pp-letter { color: var(--teal); margin: 0 3px; }
+.plate-hero .pp-region { font-size: 0.62em; color: #93a5b8; margin-inline-start: 10px;
+  padding-inline-start: 10px; border-inline-start: 2px solid #24404a; }

@@ -14,7 +14,8 @@ import cv2  # noqa: E402
 
 from engine import ALPREngine, parse_plate  # noqa: E402
 from engine.plate_format import decode_full, province_of, usage_of  # noqa: E402
-from engine.reader import normalise_plate, to_latin_digits  # noqa: E402
+from engine.reader import normalise_plate, to_latin_digits, to_persian_digits  # noqa: E402
+from engine.safe_io import ascii_slug, imwrite_safe, resolve_snapshot, safe_filename  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 FAILS: list[str] = []
@@ -42,6 +43,28 @@ def test_parsing() -> None:
     check("taxi usage", usage_of("ت") == "تاکسی")
 
 
+def test_storage() -> None:
+    print("storage / filenames")
+    # regression: Persian plate characters in a filename break cv2.imwrite on Windows
+    name = safe_filename("2026-01-01_10-00-00", "14ق34214", "cam1", "frame")
+    check("filename is pure ASCII", name.isascii(), name)
+    check("filename keeps the plate readable", "14GH34214" in name, name)
+    check("ascii_slug digits", ascii_slug("81و63813") == "81V63813", ascii_slug("81و63813"))
+
+    import tempfile
+
+    import numpy as np
+
+    with tempfile.TemporaryDirectory() as tmp:
+        p = os.path.join(tmp, name)
+        check("imwrite_safe writes jpeg", imwrite_safe(p, np.full((40, 120, 3), 200, np.uint8)))
+        check("file exists on disk", os.path.isfile(p))
+        check("resolve_snapshot finds it", resolve_snapshot(tmp, name) == p)
+        check("resolve_snapshot misses cleanly", resolve_snapshot(tmp, "nope.jpg") is None)
+
+    check("persian digits round-trip", to_persian_digits("81V63813").startswith("۸۱"), to_persian_digits("81"))
+
+
 def test_engine() -> None:
     print("engine")
     eng = ALPREngine(os.path.join(ROOT, "models"))
@@ -64,6 +87,7 @@ def test_engine() -> None:
 
 if __name__ == "__main__":
     test_parsing()
+    test_storage()
     test_engine()
     print()
     if FAILS:

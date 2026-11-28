@@ -1,4 +1,6 @@
+from .ort_providers import active_providers, make_session
 from .pipeline import ALPREngine, PlateDetection, annotate
+from .safe_io import ascii_slug, imwrite_safe, resolve_snapshot, safe_filename
 from .reader import parse_plate, pretty, normalise_plate
 from .plate_format import decode_full, province_of, usage_of
 
@@ -12,4 +14,10 @@ __all__ = [
     "decode_full",
     "province_of",
     "usage_of",
+    "active_providers",
+    "make_session",
+    "ascii_slug",
+    "imwrite_safe",
+    "resolve_snapshot",
+    "safe_filename",
 ]

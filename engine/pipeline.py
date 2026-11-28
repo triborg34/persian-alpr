@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from .detector import PlateBox, PlateDetector
+from .ort_providers import active_providers
 from .plate_format import decode_full
 from .reader import PlateReader, parse_plate, pretty, to_persian_digits
 
@@ -49,6 +50,27 @@ class ALPREngine:
         )
         self.det_conf = det_conf
         self.ocr_conf = ocr_conf
+        self._warmup()
+
+    def _warmup(self) -> None:
+        """Build TensorRT engines / CUDA kernels once at startup instead of on
+        the first real vehicle."""
+        import os as _os
+
+        if _os.environ.get("ALPR_WARMUP", "1") in ("0", "false", "False"):
+            return
+        try:
+            dummy = np.zeros((480, 640, 3), dtype=np.uint8)
+            self.detector.detect(dummy, self.det_conf)
+            self.reader.read(dummy[100:140, 100:300])
+        except Exception:
+            pass
+
+    def providers(self) -> dict:
+        info = active_providers()
+        info["detector"] = self.detector.providers
+        info["reader"] = self.reader.providers
+        return info
 
     def process_frame(self, frame: np.ndarray, max_plates: int = 8) -> tuple[List[PlateDetection], float]:
         t0 = time.perf_counter()
