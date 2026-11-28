@@ -1,5 +1,10 @@
 # پلاک‌خوان فارسی — Persian ALPR (Iranian plates) for CCTV
 
+[![ci](https://github.com/triborg34/persian-alpr/actions/workflows/ci.yml/badge.svg)](https://github.com/triborg34/persian-alpr/actions/workflows/ci.yml)
+[![licence: MIT](https://img.shields.io/badge/licence-MIT-14b8a6.svg)](#8-limitations--attribution)
+
+![داشبورد](docs/screenshot-dashboard.png)
+
 A complete, self-hosted **Automatic Number Plate Recognition** system for **Iranian (Persian) license
 plates**: a deep-learning engine, an HTTP/WebSocket backend with SQLite storage, and a React dashboard —
 built to sit in front of any RTSP camera.
@@ -101,6 +106,8 @@ React 18 + Vite, fully RTL Persian, dark theme, no UI framework.
 ### Local (CPU)
 
 ```bash
+git clone https://github.com/triborg34/persian-alpr.git
+cd persian-alpr
 ./run.sh              # installs deps, fetches models, builds UI, serves :8088
 ./run.sh dev          # vite :5173 + uvicorn :8088 --reload
 ```
