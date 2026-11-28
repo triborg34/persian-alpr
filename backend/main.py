@@ -8,12 +8,11 @@ import json
 import os
 import time
 from contextlib import asynccontextmanager
-from typing import Any, List, Optional
+from typing import List, Optional
 
 import cv2
 import numpy as np
 from fastapi import (
-    Body,
     FastAPI,
     File,
     HTTPException,
@@ -30,7 +29,7 @@ from pydantic import BaseModel
 from backend import db
 from backend.cameras import CameraManager, bus
 from backend.settings import store as settings_store
-from engine import ALPREngine, imwrite_safe, parse_plate, pretty, resolve_snapshot, safe_filename
+from engine import ALPREngine, imwrite_safe, parse_plate, resolve_snapshot, safe_filename
 from engine.plate_format import decode_full
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))

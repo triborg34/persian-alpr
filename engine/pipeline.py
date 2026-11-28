@@ -3,16 +3,16 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List
 
 import cv2
 import numpy as np
 
-from .detector import PlateBox, PlateDetector
+from .detector import PlateDetector
 from . import model_registry
 from .ort_providers import active_providers
 from .plate_format import decode_full
-from .reader import PlateReader, parse_plate, pretty, to_persian_digits
+from .reader import parse_plate, pretty, to_persian_digits
 
 
 @dataclass

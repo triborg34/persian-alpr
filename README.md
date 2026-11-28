@@ -5,6 +5,9 @@
 
 ![داشبورد](docs/screenshot-dashboard.png)
 
+> **[docs/REPORT.md](docs/REPORT.md)** — single-page project report: what was built, measured numbers,
+> every bug found and fixed, and the known limitations.
+
 A complete, self-hosted **Automatic Number Plate Recognition** system for **Iranian (Persian) license
 plates**: a deep-learning engine, an HTTP/WebSocket backend with SQLite storage, and a React dashboard —
 built to sit in front of any RTSP camera.

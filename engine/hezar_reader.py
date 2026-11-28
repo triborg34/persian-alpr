@@ -27,13 +27,10 @@ _LOCK = threading.Lock()
 
 
 def hezar_available() -> bool:
-    try:
-        import hezar  # noqa: F401
-        import torch  # noqa: F401
+    """Cheap probe: the readers import lazily so the ONNX path stays light."""
+    import importlib.util
 
-        return True
-    except Exception:
-        return False
+    return all(importlib.util.find_spec(m) is not None for m in ("hezar", "torch"))
 
 
 class HezarPlateReader:
