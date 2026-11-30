@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from typing import List, Optional
@@ -40,6 +41,45 @@ API_KEY = os.environ.get("ALPR_API_KEY", "").strip()
 engine: ALPREngine | None = None
 manager: CameraManager | None = None
 
+# Ctrl+C sets this. Every long-lived stream (MJPEG preview, WebSocket) polls it
+# and ends, otherwise uvicorn reports "Waiting for connections to close" and the
+# operator has to interrupt twice more.
+SHUTDOWN = threading.Event()
+
+
+def _install_signal_hooks() -> None:
+    """Set SHUTDOWN on the first Ctrl+C/SIGTERM.
+
+    uvicorn waits for open connections *before* it runs lifespan shutdown, so
+    setting the flag only there is too late: the MJPEG preview keeps the request
+    alive and the operator sees "Waiting for connections to close". The streams
+    poll SHUTDOWN, so the flag has to be set from the signal itself.
+    """
+    import signal
+
+    def handler(signum, frame):
+        SHUTDOWN.set()
+        # hand back to whatever handled this signal before (uvicorn's own handler)
+        previous = _PREVIOUS.get(signum)
+        if callable(previous):
+            try:
+                previous(signum, frame)
+            except Exception:
+                pass
+        elif signum == signal.SIGTERM:
+            raise SystemExit(0)
+
+    _PREVIOUS.clear()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            _PREVIOUS[sig] = signal.getsignal(sig)
+            signal.signal(sig, handler)
+        except (ValueError, OSError):  # not main thread / unsupported
+            pass
+
+
+_PREVIOUS: dict = {}
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -53,9 +93,17 @@ async def lifespan(app: FastAPI):
     )
     manager = CameraManager(engine)
     manager.start_all_enabled()
+    _install_signal_hooks()
     print(f"[alpr] engine ready, models={MODELS}, cameras={len(manager.workers)}")
-    yield
-    manager.stop_all()
+    try:
+        yield
+    finally:
+        SHUTDOWN.set()
+        manager.stop_all()
+        try:
+            bus.close()
+        except Exception:
+            pass
 
 
 app = FastAPI(title="Persian ALPR", version="1.0.0", lifespan=lifespan)
@@ -387,7 +435,7 @@ def stop_camera(cid: int) -> dict:
 
 def _mjpeg(cid: int):
     boundary = b"--frame\r\n"
-    while True:
+    while not SHUTDOWN.is_set():
         w = manager.by_camera(cid) if manager else None
         if w is None:
             time.sleep(0.5)
@@ -399,6 +447,7 @@ def _mjpeg(cid: int):
             time.sleep(0.25)
             continue
         yield boundary + b"Content-Type: image/jpeg\r\nContent-Length: " + str(len(buf)).encode() + b"\r\n\r\n" + buf + b"\r\n"
+    return
 
 
 def _placeholder() -> bytes:
@@ -585,9 +634,13 @@ async def ws(websocket: WebSocket):
     loop = asyncio.get_running_loop()
     bus.subscribe(loop, q)
     try:
-        while True:
-            item = await q.get()
+        while not SHUTDOWN.is_set():
+            try:
+                item = await asyncio.wait_for(q.get(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
             await websocket.send_json(item)
+        await websocket.close()
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:

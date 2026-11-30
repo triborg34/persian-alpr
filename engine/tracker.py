@@ -46,6 +46,14 @@ def _sharpness(det: Any) -> float:
         return 0.0
 
 
+def _similar_scale(a: Box, b: Box, lo: float = 0.6, hi: float = 1.7) -> bool:
+    """Plates do not change size much between two frames of the same vehicle."""
+    aw, ah = max(1, a[2] - a[0]), max(1, a[3] - a[1])
+    bw, bh = max(1, b[2] - b[0]), max(1, b[3] - b[1])
+    rw, rh = bw / aw, bh / ah
+    return lo <= rw <= hi and lo <= rh <= hi
+
+
 @dataclass
 class Track:
     track_id: int
@@ -55,6 +63,7 @@ class Track:
     votes: Counter = field(default_factory=Counter)
     best_conf: Dict[str, float] = field(default_factory=dict)
     obs: List[Tuple[str, float, float]] = field(default_factory=list)  # (text, ocr_conf, sharpness)
+    DECAY: float = 0.82  # per-frame weight loss when ranking reads
 
     def add(self, text: str, conf: float, sharpness: float = 0.0) -> None:
         if not text:
@@ -66,21 +75,30 @@ class Track:
 
     @property
     def winner(self) -> Optional[str]:
-        """Best read of this pass: the sharpest confident observation.
+        """Best read of this pass: recent, sharp and confident.
 
-        Two simpler rules were measured and rejected on a 2-sharp/3-blurred pass:
-        counting votes (4/10 - once a car blurs every later frame repeats the same
-        wrong string) and ranking by OCR confidence alone (9/10 - blur can make the
-        reader *more* confident: `س` read as `ص` at 0.98 against the sharp 0.91).
-        Weighting by crop sharpness keeps the frame that actually had detail.
+        Three rules were measured on a 2-sharp/3-blurred pass:
+
+        * counting votes - 4/10: once a car blurs, every later frame repeats the
+          same wrong string, so the degraded read wins the majority;
+        * best OCR confidence - 9/10: blur can make the reader *more* sure of a
+          wrong glyph (`س` read as `ص` at 0.98 against the sharp frame's 0.91);
+        * confidence x sharpness x recency - the rule below.
+
+        Recency matters because a track can outlive its vehicle: when the next
+        car appears where the last one vanished, its reads must be able to take
+        over instead of being outvoted by the older vehicle (seen on a 10-pass
+        video: 4/10 plates, one reported with the previous car's text).
         """
         if not self.obs:
             return None
         smax = max((o[2] for o in self.obs), default=0.0)
         score: Dict[str, float] = {}
-        for text, conf, sharp in self.obs:
+        last = len(self.obs) - 1
+        for i, (text, conf, sharp) in enumerate(self.obs):
             rel = (0.3 + 0.7 * sharp / smax) if smax > 0 else 1.0
-            score[text] = max(score.get(text, 0.0), conf * rel)
+            recency = self.DECAY ** (last - i)
+            score[text] = max(score.get(text, 0.0), conf * rel * recency)
         return max(score, key=lambda t: (score[t], self.votes[t]))
 
     @property

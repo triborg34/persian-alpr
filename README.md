@@ -295,6 +295,16 @@ Both readers emit the same **canonical** plate string (Latin digits, e.g. `81ی3
 dedupe, search and watchlists behave identically whichever model is active; the UI always renders
 Persian digits.
 
+### Stopping the server
+
+One `Ctrl+C` is enough: the MJPEG preview and the WebSocket poll a shutdown flag that the SIGINT/SIGTERM
+handler sets, so they end immediately (measured 0.4-0.6 s with a preview stream *and* a websocket open,
+against 20 s and a "Waiting for connections to close" prompt before). The launchers also pass
+`--timeout-graceful-shutdown 3` as a backstop.
+
+If it ever does hang — a browser tab holding `/api/preview` open is the usual reason — press `Ctrl+C`
+once more (uvicorn says so), or `pkill -f uvicorn`.
+
 ## 6. GPU / TensorRT
 
 Everything goes through `engine/ort_providers.py`, so switching to a GPU box needs no code change:

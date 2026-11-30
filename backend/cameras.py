@@ -25,6 +25,7 @@ class EventBus:
     def __init__(self) -> None:
         self._subs: Set[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = set()
         self._lock = threading.Lock()
+        self._closed = False
 
     def subscribe(self, loop: asyncio.AbstractEventLoop, q: asyncio.Queue) -> None:
         with self._lock:
@@ -36,12 +37,26 @@ class EventBus:
 
     def publish(self, payload: Dict[str, Any]) -> None:
         with self._lock:
+            if self._closed:
+                return
             subs = list(self._subs)
         for loop, q in subs:
             try:
                 loop.call_soon_threadsafe(q.put_nowait, payload)
             except Exception:
                 self.unsubscribe(loop, q)
+
+    def close(self) -> None:
+        """Stop fan-out and nudge every subscriber so its loop can finish."""
+        with self._lock:
+            self._closed = True
+            subs = list(self._subs)
+            self._subs.clear()
+        for loop, q in subs:
+            try:
+                loop.call_soon_threadsafe(q.put_nowait, {"type": "shutdown"})
+            except Exception:
+                pass
 
 
 bus = EventBus()

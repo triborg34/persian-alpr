@@ -51,7 +51,7 @@ if ($env:ALPR_FETCH_HEZAR -eq "1") {
 if ($Dev) {
     Write-Host "==> dev mode: vite :5173 + api :$Port" -ForegroundColor Cyan
     Start-Process -FilePath "cmd.exe" -ArgumentList "/c cd frontend && npm install && npm run dev"
-    & $py -m uvicorn backend.main:app --host 0.0.0.0 --port $Port --reload
+    & $py -m uvicorn backend.main:app --host 0.0.0.0 --port $Port --reload --timeout-graceful-shutdown 3
     exit
 }
 
@@ -68,4 +68,4 @@ Write-Host "==> serving on http://localhost:$Port  (dashboard at /)" -Foreground
 Write-Host "    provider = $(if ($env:ALPR_PROVIDER) { $env:ALPR_PROVIDER } else { 'auto (cpu here)' })"
 Write-Host "    check   -> http://localhost:$Port/api/health  (look at compute.sessions)"
 Write-Host ""
-& $py -m uvicorn backend.main:app --host 0.0.0.0 --port $Port
+& $py -m uvicorn backend.main:app --host 0.0.0.0 --port $Port --timeout-graceful-shutdown 3

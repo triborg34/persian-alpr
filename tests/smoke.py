@@ -220,11 +220,13 @@ def test_tracker() -> None:
     from engine.tracker import PlateTracker, Track
 
     # A blur-biased pass: two sharp reads, then the same wrong read three times.
+    # Sharpness is the crop's Laplacian variance, which is what the pipeline
+    # supplies; blur drops it by roughly 6x on the reference frames.
     t = Track(track_id=1, box=(0, 0, 10, 10))
-    t.add("42د61613", 0.99)
-    t.add("42د61613", 0.98)
+    t.add("42د61613", 0.99, 5322.0)
+    t.add("42د61613", 0.98, 5300.0)
     for _ in range(3):
-        t.add("42د24936", 0.62)
+        t.add("42د24936", 0.62, 907.0)
     check("confidence beats majority (blur bias)", t.winner == "42د61613", str(t.winner))
     check("votes count the winning text only", t.votes_for_winner == 2, str(t.votes_for_winner))
 

@@ -44,4 +44,4 @@ EXPOSE 8088
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s \
     CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8088/api/health',timeout=3).status==200 else 1)"
 
-CMD ["sh", "-c", "python scripts/fetch_models.py && python -m uvicorn backend.main:app --host 0.0.0.0 --port 8088"]
+CMD ["sh", "-c", "python scripts/fetch_models.py && python -m uvicorn backend.main:app --host 0.0.0.0 --port 8088 --timeout-graceful-shutdown 3"]

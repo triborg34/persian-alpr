@@ -24,7 +24,7 @@ fi
 if [ "$MODE" = "dev" ]; then
   echo "==> dev mode: vite on :5173, api on :$PORT"
   (cd frontend && npm install --no-audit --no-fund && npm run dev) &
-  exec $PY -m uvicorn backend.main:app --host 0.0.0.0 --port "$PORT" --reload
+  exec $PY -m uvicorn backend.main:app --host 0.0.0.0 --port "$PORT" --reload --timeout-graceful-shutdown 3
 fi
 
 if [ ! -d frontend/dist ]; then
@@ -37,4 +37,4 @@ if [ "${ALPR_OFFLINE:-0}" = "1" ]; then
 fi
 
 echo "==> serving on http://0.0.0.0:$PORT  (dashboard at /)"
-exec $PY -m uvicorn backend.main:app --host 0.0.0.0 --port "$PORT"
+exec $PY -m uvicorn backend.main:app --host 0.0.0.0 --port "$PORT" --timeout-graceful-shutdown 3
