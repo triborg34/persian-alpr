@@ -70,9 +70,11 @@ function d2j(jdn) {
     if (k <= 185) return { jy, jm: 1 + div(k, 31), jd: mod(k, 31) + 1 }
     k -= 186
   } else {
+    // The leap flag belongs to the year we started from, not the previous one:
+    // reading it after the decrement showed every Dey/Bahman date one day early.
     jy -= 1
     k += 179
-    if (jalCal(jy).leap === 1) k += 1
+    if (r.leap === 1) k += 1
   }
   return { jy, jm: 7 + div(k, 30), jd: mod(k, 30) + 1 }
 }

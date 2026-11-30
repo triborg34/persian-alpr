@@ -287,6 +287,12 @@ def add_detection(d: Dict[str, Any]) -> int:
     )
 
 
+def _day_bound(value: str, edge: str) -> str:
+    """Whole-day bound for a date, or the timestamp as given."""
+    v = str(value).replace("T", " ").strip()
+    return v if len(v) > 10 else f"{v} {edge}"
+
+
 def query_detections(
     plate: str | None = None,
     camera_id: int | None = None,
@@ -317,12 +323,17 @@ def query_detections(
         p.append(list_match)
     # date_from / date_to accept a plain date (whole day) or a full timestamp
     # ("2026-01-31T14:30"), so the UI can filter by time as well as by day.
+    #
+    # Both timestamps are compared with the same separator: rows have been
+    # written as both "2026-11-30 08:00:00" (backups, imports) and
+    # "2026-11-30T08:00:00" (now_iso), and a text comparison across the two
+    # hides every row of the chosen day, because " " sorts before "T".
     if date_from:
-        sql += " AND ts >= ?"
-        p.append(date_from if "T" in date_from else date_from + "T00:00:00")
+        sql += " AND replace(ts,'T',' ') >= ?"
+        p.append(_day_bound(date_from, "00:00:00"))
     if date_to:
-        sql += " AND ts <= ?"
-        p.append(date_to if "T" in date_to else date_to + "T23:59:59")
+        sql += " AND replace(ts,'T',' ') <= ?"
+        p.append(_day_bound(date_to, "23:59:59"))
     sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
     p += [limit, offset]
     return rows(sql, p)

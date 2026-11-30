@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, toFa } from '../api'
+import BackupCard from '../components/BackupCard.jsx'
 
 const ORDER = [
   'det_model',
@@ -294,6 +295,8 @@ export default function Settings() {
           ))}
         </div>
       ))}
+
+      <BackupCard />
 
       <div className="card">
         <div className="section-title" style={{ marginBottom: 10 }}>راهنمای تنظیم آستانه‌ها</div>

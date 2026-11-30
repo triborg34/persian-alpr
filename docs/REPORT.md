@@ -201,3 +201,28 @@ this, `plate_data.json` output was computed and thrown away at the database boun
 1. Send 3–5 more real Arvand frames; benchmark Platrix vs Hezar on them and pin the default model/`ocr_conf`.
 2. Enable a GPU host: `pip install onnxruntime-gpu && python scripts/trt_build.py` then `ALPR_PROVIDER=tensorrt`.
 3. Retention policy for the gate: `python scripts/prune_data.py --days 30 --vacuum` on a cron.
+
+## PDF export and backups
+
+**PDF** (`GET /api/detections/pdf`, button «خروجی PDF» on the history page) renders the filtered
+table into A4 pages with Pillow: one image per page, saved as a multi-page PDF at 150 dpi. Persian
+text goes through libraqm, the same shaper the overlay label uses, so «الف» stays in the middle of
+the number groups. Each plate is drawn as its own small plate: region code with the «ایران» caption
+on the left, then the two number groups with the letter between them. The number groups are placed
+by hand rather than by bidi — with Arabic-Indic digits next to a single RTL letter, the letter kept
+ending up after both groups. Text is not selectable; CSV is there for that.
+
+The header names the filters that produced the report and all dates are Jalali
+(`engine/jalali.py`, ported from the same algorithm as `frontend/src/lib/jalali.js`; both were
+showing Dey/Bahman dates one day early because they read the leap flag *after* stepping back a
+year — fixed in both, and the suite round-trips every day from 1990 to 2030).
+
+**Backup** (`GET /api/backup`, «دریافت بکاپ» on Settings) is one JSON file: settings, cameras with
+their region polygons, and the white/black list with the people on it. Reads are opt-in
+(`?with_detections=1`) because they grow without bound. Snapshot images are not copied.
+
+**Restore** (`POST /api/backup/restore`) has two modes: `merge` adds what is missing and never
+deletes, `replace` empties the tables first. The browser refuses a file whose `format` is not
+`persian-alpr-backup` before anything is uploaded, and the UI asks for confirmation before
+`replace`. Unknown/invalid payloads return 400 with a Persian reason, and a broken region polygon in
+one camera does not abort the rest of the restore.

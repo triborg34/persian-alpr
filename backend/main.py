@@ -18,6 +18,7 @@ from fastapi import (
     File,
     HTTPException,
     Query,
+    Request,
     UploadFile,
     WebSocket,
     WebSocketDisconnect,
@@ -638,6 +639,82 @@ def export_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": "attachment; filename=detections.csv"},
     )
+
+
+@app.get("/api/detections/pdf")
+def export_pdf(
+    plate: str | None = None,
+    camera_id: int | None = None,
+    province: str | None = None,
+    area: str | None = None,
+    list_match: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    limit: int = 5000,
+) -> Response:
+    """The history the page is showing, as a printable A4 PDF.
+
+    Declared before /api/detections/{did} so «pdf» is not read as an id.
+    """
+    from backend import pdf_route_meta
+
+    items = db.query_detections(
+        plate, camera_id, province, list_match, date_from, date_to,
+        min(max(limit, 1), 20000), 0, area,
+    )
+    from engine.pdf_report import build_pdf
+
+    data = build_pdf(items, db.watch_map(), pdf_route_meta.filters_text(
+        plate, camera_id, province, area, list_match, date_from, date_to
+    ))
+    fname = "detections-" + pdf_route_meta.stamp() + ".pdf"
+    return Response(
+        data,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename={fname}",
+            "Content-Length": str(len(data)),
+        },
+    )
+
+
+@app.get("/api/backup")
+def get_backup(with_detections: int = 0) -> Response:
+    """Settings, cameras and the white/black list as one JSON file."""
+    from backend import backup as backup_mod
+
+    payload = backup_mod.build(bool(with_detections))
+    name = "alpr-backup-" + time.strftime("%Y%m%d-%H%M") + ".json"
+    return Response(
+        backup_mod.to_json(payload),
+        media_type="application/json",
+        headers={"Content-Disposition": f"attachment; filename={name}"},
+    )
+
+
+@app.post("/api/backup/restore")
+async def post_backup_restore(request: Request, mode: str = "merge") -> dict:
+    """Put a backup file back. mode=merge keeps what is here, replace clears first."""
+    from backend import backup as backup_mod
+
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(400, "فایل پشتیبان خوانده نشد: JSON معتبر نیست")
+    try:
+        result = backup_mod.restore(payload, mode)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:  # noqa: BLE001 - report the reason instead of a 500
+        raise HTTPException(400, f"بازگردانی انجام نشد: {exc}")
+
+    # workers for cameras that are now in the database must exist again
+    if result.get("cameras") and manager:
+        running = set(manager.workers)
+        for cam in db.list_cameras():
+            if cam.get("enabled") and int(cam["id"]) not in running:
+                manager.start(cam)
+    return result
 
 
 @app.get("/api/snapshots/{name}")

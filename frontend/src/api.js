@@ -41,6 +41,18 @@ export const api = {
     return res.blob()
   },
   exportUrl: (q = '') => '/api/detections/export.csv' + q,
+  pdfUrl: (q = '') => '/api/detections/pdf' + q,
+  backupUrl: (withDetections = false) => '/api/backup' + (withDetections ? '?with_detections=1' : ''),
+  restoreBackup: async (payload, mode = 'merge') => {
+    const res = await fetch(`/api/backup/restore?mode=${mode}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...H },
+      body: JSON.stringify(payload),
+    })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(body.detail || 'بازگردانی انجام نشد')
+    return body
+  },
   snapshotUrl: (name) => '/api/snapshots/' + encodeURIComponent(name),
   detail: (id) => req(`/detections/${id}`),
   system: () => req('/system'),

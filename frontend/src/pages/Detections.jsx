@@ -63,7 +63,7 @@ export default function Detections() {
       <div className="card filters" style={{ marginBottom: 12 }}>
         <div className="field">
           <label>شماره پلاک</label>
-          <PlateInput size="sm" value={f.plate} letters={letters} onChange={(v) => setF({ ...f, plate: v })} />
+          <PlateInput size="md" value={f.plate} letters={letters} onChange={(v) => setF({ ...f, plate: v })} />
         </div>
         <div className="field">
           <label>دوربین</label>
@@ -97,7 +97,8 @@ export default function Detections() {
                          onChange={(v) => setF({ ...f, time_to: v })} />
         <div className="filters-actions">
           <button className="btn sm" onClick={() => setF(EMPTY)}>پاک کردن</button>
-          <a className="btn sm primary" href={api.exportUrl('?' + filterQs)}>خروجی CSV</a>
+          <a className="btn sm" href={api.exportUrl('?' + filterQs)}>خروجی CSV</a>
+          <a className="btn sm primary" href={api.pdfUrl('?' + filterQs)}>خروجی PDF</a>
         </div>
       </div>
 

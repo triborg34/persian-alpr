@@ -91,6 +91,9 @@ File sources are paced at their native FPS instead of being drained, and EOF rew
 | `GET` | `/api/detections/{id}` | one read: crop + **full frame**, decoded fields, plate history, cameras seen |
 | `GET` | `/api/snapshots/{name}` | plate crop or full frame JPEG (legacy Persian filenames still resolve) |
 | `GET` | `/api/detections/export.csv` | CSV export (UTF-8 BOM, opens in Excel) |
+| `GET` | `/api/detections/pdf` | the same history as a printable A4 PDF (same filters; Jalali dates in the header) |
+| `GET` | `/api/backup` | one JSON file: settings, cameras with their regions, white/black list (`?with_detections=1` adds the reads) |
+| `POST` | `/api/backup/restore` | put a backup back; `?mode=merge` keeps current data, `replace` clears first |
 | `GET` | `/api/stats` | totals, hourly histogram, top provinces |
 | `GET` | `/api/frames` | recent full-frame snapshots for the gallery grid |
 | `GET` | `/api/system` | CPU/RAM/disk/temps/GPU/process health for the dashboard |

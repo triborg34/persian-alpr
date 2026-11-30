@@ -488,6 +488,183 @@ def test_people() -> None:
     finally:
         _db.use_path(saved_path)
 
+def test_jalali() -> None:
+    print("jalali dates (pdf header)")
+    from datetime import date, datetime
+
+    from engine import jalali as J
+
+    anchors = [
+        ((2024, 3, 20), (1403, 1, 1)),
+        ((2025, 3, 21), (1404, 1, 1)),
+        ((2026, 3, 21), (1405, 1, 1)),
+        ((1979, 2, 11), (1357, 11, 22)),
+        # 22 Bahman 1404 — the Dey/Bahman branch that used to read the leap flag
+        # of the previous year and came out a day late.
+        ((2026, 2, 11), (1404, 11, 22)),
+    ]
+    for g, j in anchors:
+        check(f"to_jalali {g}", J.to_jalali(*g) == j, str(J.to_jalali(*g)))
+        check(f"from_jalali {j}", J.from_jalali(*j) == g, str(J.from_jalali(*j)))
+
+    bad = 0
+    d = date(1990, 1, 1)
+    while d < date(2030, 1, 1):
+        jy, jm, jd = J.to_jalali(d.year, d.month, d.day)
+        if J.from_jalali(jy, jm, jd) != (d.year, d.month, d.day) or not (1 <= jm <= 12 and 1 <= jd <= 31):
+            bad += 1
+        d = date.fromordinal(d.toordinal() + 1)
+    check("jalali round-trips over 40 years", bad == 0, f"{bad} failures")
+    check("persian date format", J.format_date(datetime(2026, 11, 30, 8, 5)) == "۱۴۰۵/۰۹/۰۹",
+          J.format_date(datetime(2026, 11, 30, 8, 5)))
+    check("persian weekday line", "آذر" in J.format_long(datetime(2026, 11, 30)),
+          J.format_long(datetime(2026, 11, 30)))
+
+
+def test_pdf_report() -> None:
+    print("pdf report")
+    import re
+
+    from engine.pdf_report import COLUMNS, MARGIN, PAGE_W, build_pages, build_pdf
+
+    width = sum(w for _, _, w in COLUMNS)
+    check("pdf columns fit the page", width <= PAGE_W - 2 * MARGIN, f"{width} vs {PAGE_W - 2 * MARGIN}")
+
+    def row(i: int) -> dict:
+        return {
+            "ts": "2026-11-30 08:%02d:00" % (i % 60), "camera_name": "دوربین ورودی",
+            "plate": "84د95343", "part1": "84", "letter": "د", "part2": "953", "region": "43",
+            "area": "منطقه ۲", "vehicle": "سواری", "ocr_conf": 0.91,
+            "list_match": "whitelist" if i % 3 == 0 else None,
+        }
+
+    data = build_pdf([row(i) for i in range(3)], {}, {"subtitle": "تست"})
+    check("pdf starts with %PDF", data[:5] == b"%PDF-", data[:8].decode("latin1"))
+    check("pdf is not empty", len(data) > 5000, f"{len(data)} bytes")
+    check("empty report still renders", build_pdf([], {}, {})[:5] == b"%PDF-")
+
+    pages = build_pages([row(i) for i in range(75)], {}, {"subtitle": "تست"})
+    check("75 rows paginate", len(pages) >= 3, f"{len(pages)} pages")
+    check("pdf has every page", len(re.findall(rb"/Count\s+(\d+)", build_pdf([row(i) for i in range(75)], {}, {}))) == 1,
+          "one page tree")
+
+    # the plate must be drawn as two digit groups with the letter between them:
+    # measure the ink columns instead of trusting the string order.
+    import numpy as np
+
+    img = build_pages([row(0)], {}, {"subtitle": "t"})[0]
+    x = PAGE_W - MARGIN
+    left = width = 0
+    for key, _, w in COLUMNS:
+        if key == "plate":
+            left, width = x - 6 - w, w - 12
+        x -= w
+    crop = np.array(img.crop((left, 178, left + width, 260)).convert("L")) < 120
+    cols = crop.any(axis=0)
+    runs, start, blank = [], None, 0
+    for i, on in enumerate(cols):
+        if on:
+            if start is None:
+                start = i
+            blank = 0
+        elif start is not None:
+            blank += 1
+            if blank >= 4:
+                runs.append((start, i - blank))
+                start = None
+    if start is not None:
+        runs.append((start, len(cols) - 1))
+    widths = [b - a + 1 for a, b in runs]
+    check("plate drawn as region + 2 digits + letter + 3 digits", len(runs) == 4, str(widths))
+    if len(runs) == 4:
+        check("letter sits between the number groups", widths[1] > widths[2] < widths[3], str(widths))
+        check("three digits are wider than two", widths[3] > widths[1], str(widths))
+
+
+def test_backup() -> None:
+    print("backup and restore")
+    import tempfile
+
+    from backend import backup as B
+    from backend import db as _db
+
+    saved_path = _db.DB_PATH
+    _db.use_path(tempfile.mktemp(suffix=".db"))
+    try:
+        _db.add_camera("دوربین ورودی", "rtsp://host/1", "both", 4.0, 0.35)
+        cam = _db.list_cameras()[0]
+        _db.update_camera(cam["id"], region="[[0.1,0.2],[0.6,0.2],[0.6,0.9]]")
+        _db.add_watch("84د95343", "", "whitelist", "کارمند", first_name="سارا", family="محمدی", vehicle="پژو")
+        _db.add_watch("23الف23414", "", "blacklist", "", first_name="علی", family="رضایی")
+
+        payload = B.build()
+        check("backup has the format tag", payload["format"] == B.FORMAT, payload.get("format"))
+        check("backup carries both lists", len(payload["watchlist"]) == 2, str(len(payload["watchlist"])))
+        check("backup carries the camera region",
+              payload["cameras"][0]["region"] == [[0.1, 0.2], [0.6, 0.2], [0.6, 0.9]],
+              str(payload["cameras"][0]["region"]))
+        check("detections are opt-in", "detections" not in payload)
+        check("with_detections adds them", "detections" in B.build(with_detections=True))
+        check("backup is valid JSON", b'"format"' in B.to_json(payload))
+
+        # merge on top of the same data adds nothing
+        merged = B.restore(payload, "merge")
+        check("merge skips duplicates", merged["cameras"] == 0 and merged["watchlist"] == 0
+              and merged["skipped"] >= 3, str(merged))
+
+        # empty everything, then replace from the file
+        _db.execute("DELETE FROM watchlist")
+        for c in _db.list_cameras():
+            _db.delete_camera(int(c["id"]))
+        restored = B.restore(payload, "replace")
+        check("replace restores the lists", restored["watchlist"] == 2, str(restored))
+        check("replace restores the camera", restored["cameras"] == 1, str(restored))
+        w = _db.watch_for("84د95343")
+        check("person fields survive the round trip",
+              (w["first_name"], w["family"], w["vehicle"]) == ("سارا", "محمدی", "پژو"),
+              str(w and (w["first_name"], w["family"], w["vehicle"])))
+        cams = _db.list_cameras()
+        check("region polygon survives the round trip",
+              "0.1" in str(cams[0].get("region")) and "0.9" in str(cams[0].get("region")),
+              str(cams[0].get("region")))
+
+        for bad, why in (({"x": 1}, "format"), ({"format": "other"}, "other app"),
+                         ({"format": B.FORMAT, "version": 99}, "future version")):
+            try:
+                B.restore(bad, "merge")
+                check(f"rejects {why}", False, "no error")
+            except ValueError:
+                check(f"rejects {why}", True)
+    finally:
+        _db.use_path(saved_path)
+
+
+def test_date_filter_separators() -> None:
+    print("date filters vs timestamp separators")
+    import tempfile
+
+    from backend import db as _db
+
+    saved_path = _db.DB_PATH
+    _db.use_path(tempfile.mktemp(suffix=".db"))
+    try:
+        base = {"plate": "84د95343", "plate_display": "84 د 953", "det_conf": 0.9, "ocr_conf": 0.9}
+        # both spellings live in the same table: now_iso writes «T», imports and
+        # backups write a space, and a text compare across them lost whole days
+        _db.add_detection({**base, "ts": "2026-11-30 08:00:00"})
+        _db.add_detection({**base, "ts": "2026-11-30T09:30:00"})
+        _db.add_detection({**base, "ts": "2026-12-01 07:00:00"})
+        day = _db.query_detections(date_from="2026-11-30", date_to="2026-11-30", limit=50)
+        check("both separators belong to the same day", len(day) == 2, str(len(day)))
+        check("the next day is excluded", len(_db.query_detections(date_from="2026-12-01", limit=50)) == 1)
+        # a from-only window keeps everything after it, so the same-day 08:00
+        # row drops out and the 09:30 row (and the next day) stay
+        later = [r["ts"] for r in _db.query_detections(date_from="2026-11-30T09:00", limit=50)]
+        check("time-of-day filter works",
+              "2026-11-30 08:00:00" not in later and "2026-11-30T09:30:00" in later, str(later))
+    finally:
+        _db.use_path(saved_path)
+
 
 def test_engine() -> None:
     print("engine")
@@ -522,6 +699,10 @@ if __name__ == "__main__":
     test_region()
     test_report_filters()
     test_people()
+    test_jalali()
+    test_pdf_report()
+    test_backup()
+    test_date_filter_separators()
     test_engine()
     print()
     if FAILS:
