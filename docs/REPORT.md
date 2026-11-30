@@ -148,6 +148,11 @@ New settings: `vehicle_gate`, `veh_conf`, `gate_fallback`, `refine`, `refine_bel
 `vote_min` (detection group). New CLI flags: `--vehicle-gate`, `--veh-conf`, `--no-refine`, `--no-track`.
 Detections now carry `track_id`, `votes`, `vehicle` and `refined`.
 
+The richer decode is also **persisted**: five new `detections` columns (`area`, `vehicle`, `votes`,
+`track_id`, `plate_color`) added through the existing `MIGRATIONS` map, written by the camera worker and
+shown in the history table (city column) and the plate detail page (city, vehicle, vote count). Before
+this, `plate_data.json` output was computed and thrown away at the database boundary.
+
 * Motorcycle, temporary-export and old five-digit plates are not modelled; free-zone support is
   code-table driven (`engine/free_zones.py`) and assumes you select the zone in Settings.
 * Plates narrower than ~40 px, heavy night motion blur and severe weather are rejected by the

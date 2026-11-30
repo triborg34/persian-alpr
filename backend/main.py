@@ -532,7 +532,8 @@ def frames(limit: int = 24, camera_id: int | None = None) -> dict:
     """Recent detections that have a full-frame snapshot, for the gallery grid."""
     sql = (
         "SELECT id, ts, camera_name, camera_id, plate, part1, letter, part2, region,"
-        " province, usage, direction, det_conf, ocr_conf, list_match, snapshot, frame_snapshot, plate_type"
+        " province, area, usage, direction, det_conf, ocr_conf, list_match, snapshot,"
+        " frame_snapshot, plate_type, vehicle"
         " FROM detections WHERE frame_snapshot IS NOT NULL"
     )
     params: list = []

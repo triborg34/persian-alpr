@@ -98,6 +98,7 @@ export default function Detections() {
               <th>تصویر</th>
               <th>پلاک</th>
               <th>استان</th>
+              <th>شهرستان</th>
               <th>کاربری</th>
               <th>دوربین</th>
               <th>جهت</th>
@@ -119,6 +120,7 @@ export default function Detections() {
                 </td>
                 <td><PlateChip d={d} /></td>
                 <td><span className="tag tl">{d.province || '—'}</span></td>
+                <td className="muted">{d.area || '—'}</td>
                 <td><span className="tag">{d.usage || '—'}</span></td>
                 <td className="muted">{d.camera_name || '—'}</td>
                 <td className="muted">{d.direction === 'entry' ? 'ورود' : d.direction === 'exit' ? 'خروج' : '—'}</td>

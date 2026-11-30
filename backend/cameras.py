@@ -217,6 +217,11 @@ class CameraWorker(threading.Thread):
             "frame_snapshot": frame_name,
             "list_match": match,
             "plate_type": det.parsed.get("plate_type", "national"),
+            "area": det.parsed.get("area"),
+            "plate_color": det.parsed.get("plate_bg"),
+            "vehicle": getattr(det, "vehicle", "") or None,
+            "votes": int(getattr(det, "votes", 0) or 0),
+            "track_id": int(getattr(det, "track_id", 0) or 0),
             "latency_ms": ms,
             "bbox": str(list(det.bbox)),
         }

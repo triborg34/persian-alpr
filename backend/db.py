@@ -92,6 +92,12 @@ MIGRATIONS = {
     "latency_ms": "ALTER TABLE detections ADD COLUMN latency_ms REAL",
     "bbox": "ALTER TABLE detections ADD COLUMN bbox TEXT",
     "plate_type": "ALTER TABLE detections ADD COLUMN plate_type TEXT",
+    # richer decode from models/plate_data.json + the vehicle gate / tracker
+    "area": "ALTER TABLE detections ADD COLUMN area TEXT",
+    "vehicle": "ALTER TABLE detections ADD COLUMN vehicle TEXT",
+    "votes": "ALTER TABLE detections ADD COLUMN votes INTEGER",
+    "track_id": "ALTER TABLE detections ADD COLUMN track_id INTEGER",
+    "plate_color": "ALTER TABLE detections ADD COLUMN plate_color TEXT",
 }
 
 
@@ -220,6 +226,7 @@ def add_detection(d: Dict[str, Any]) -> int:
         "ts", "camera_id", "camera_name", "plate", "plate_display", "part1", "letter",
         "part2", "region", "province", "usage", "det_conf", "ocr_conf", "direction",
         "snapshot", "frame_snapshot", "list_match", "latency_ms", "bbox", "plate_type",
+        "area", "vehicle", "votes", "track_id", "plate_color",
     ]
     vals = [d.get(f) for f in fields]
     return execute(

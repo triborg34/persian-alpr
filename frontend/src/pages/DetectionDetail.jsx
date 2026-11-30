@@ -70,9 +70,12 @@ export default function DetectionDetail() {
           <BigPlate d={d} />
           <div className="row" style={{ gap: 8, marginTop: 10 }}>
             <span className="tag tl">{d.province || p.province || 'نامشخص'}</span>
+            {(d.area || p.area) && <span className="tag">{d.area || p.area}</span>}
             <span className="tag">{d.usage || p.usage || 'نامشخص'}</span>
             <span className="tag">کد {toFa(d.region || p.region || '—')}</span>
             {p.plate_type === 'freezone' && <span className="tag amber">پلاک منطقه آزاد</span>}
+            {d.vehicle && <span className="tag tl">{d.vehicle}</span>}
+            {Number(d.votes) > 1 && <span className="tag green">{toFa(d.votes)} رأی</span>}
             {d.watch?.name && <span className="tag amber">{d.watch.name}</span>}
           </div>
         </div>

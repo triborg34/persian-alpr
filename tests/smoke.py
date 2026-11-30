@@ -292,6 +292,52 @@ def test_settings() -> None:
     check("unknown spec key ignored", set(SPEC).issuperset(clamped))
 
 
+def test_rich_detection_columns() -> None:
+    print("rich detection columns (area / vehicle / votes)")
+    import tempfile
+    import numpy as np
+
+    saved_db = os.environ.get("ALPR_DB")
+    saved_snap = os.environ.get("ALPR_SNAPSHOTS")
+    os.environ["ALPR_DB"] = tempfile.mktemp(suffix=".db")
+    os.environ["ALPR_SNAPSHOTS"] = tempfile.mkdtemp()
+    try:
+        from backend import cameras, db as _db
+
+        _db._initialised = False
+        _db.connect()
+        cols = [r[1] for r in _db.connect().execute("PRAGMA table_info(detections)")]
+        for col in ("area", "vehicle", "votes", "track_id", "plate_color"):
+            check(f"detections has {col}", col in cols, str(cols))
+
+        from engine.pipeline import PlateDetection
+        from engine.plate_format import decode_full
+        from engine.reader import parse_plate
+
+        parsed = decode_full(parse_plate("84د95343"))
+        det = PlateDetection(
+            plate="84د95343", display="84 د 953 - 43", parsed=parsed, det_conf=0.9, ocr_conf=0.95,
+            bbox=(10, 10, 200, 60), crop=np.full((50, 190, 3), 200, np.uint8),
+            text="84د95343", vehicle="truck", votes=3, track_id=11,
+        )
+        shim = type("S", (), {"sid": 1, "cam": {"name": "gate-1", "direction": "entry"}})()
+        cameras.CameraWorker._store(shim, det, 123.4, np.full((120, 320, 3), 180, np.uint8), {"save_frames": 0})
+        row = _db.one("SELECT * FROM detections ORDER BY id DESC LIMIT 1")
+        check("stored area", row["area"] == parsed["area"], str(row["area"]))
+        check("stored usage", bool(row["usage"]), str(row["usage"]))
+        check("stored vehicle", row["vehicle"] == "truck", str(row["vehicle"]))
+        check("stored votes", row["votes"] == 3, str(row["votes"]))
+        check("stored track id", row["track_id"] == 11, str(row["track_id"]))
+        check("stored plate colour", row["plate_color"] == parsed["plate_bg"], str(row["plate_color"]))
+    finally:
+        _db._initialised = False
+        for key, val in (("ALPR_DB", saved_db), ("ALPR_SNAPSHOTS", saved_snap)):
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+
+
 def test_engine() -> None:
     print("engine")
     eng = ALPREngine(os.path.join(ROOT, "models"))
@@ -321,6 +367,7 @@ if __name__ == "__main__":
     test_plate_data()
     test_tracker()
     test_vehicle_gate()
+    test_rich_detection_columns()
     test_engine()
     print()
     if FAILS:
