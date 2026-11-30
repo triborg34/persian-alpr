@@ -13,6 +13,13 @@ from . import model_registry
 from .ort_providers import active_providers
 from .plate_format import decode_full
 from .reader import parse_plate, pretty, to_persian_digits
+
+try:  # Pillow built with libraqm: Persian shaping + bidi in the frame overlay
+    from PIL import features as _pil_features
+
+    _RAQM_OK = bool(_pil_features.check("raqm"))
+except Exception:  # pragma: no cover - Pillow missing/older
+    _RAQM_OK = False
 from .vehicle_gate import VehicleGate, crop_pad
 
 
@@ -283,8 +290,15 @@ class ALPREngine:
         return self.process_frame(bgr)
 
 
-def _persian_label(frame: np.ndarray, text: str, x: int, y: int, ok: bool) -> np.ndarray:
-    """Draw a Persian-capable label with PIL (OpenCV's fonts cannot shape Persian).
+def _persian_label(frame: np.ndarray, parts, x: int, y: int, ok: bool) -> np.ndarray:
+    """Draw a Persian plate badge with PIL (OpenCV cannot shape Persian).
+
+    ``parts`` is a list of runs drawn left-to-right, the way an Iranian plate is
+    read: ["81", "ی", "638", "- 44"]. Each run resolves its own bidi — the word
+    ``الف`` must be shaped and laid out right-to-left, while the digit runs stay
+    left-to-right. Drawing the whole label in one RTL pass fixed the word but
+    mirrored the group order ("67 - 345 الف 12"), and no RTL pass at all rendered
+    ``الف`` as ``لفا``; a per-run layout is the combination that reads correctly.
 
     Falls back to OpenCV text when Pillow or the font is unavailable.
     """
@@ -293,6 +307,8 @@ def _persian_label(frame: np.ndarray, text: str, x: int, y: int, ok: bool) -> np
     font_path = os.environ.get(
         "ALPR_LABEL_FONT", os.path.join(os.path.dirname(__file__), "..", "fonts", "Vazirmatn-Bold.ttf")
     )
+    if isinstance(parts, str):
+        parts = [parts]
     try:
         from PIL import Image, ImageDraw, ImageFont
 
@@ -302,24 +318,44 @@ def _persian_label(frame: np.ndarray, text: str, x: int, y: int, ok: bool) -> np
         font = ImageFont.truetype(font_path, size)
         pad = max(4, size // 4)
         probe = Image.new("RGB", (10, 10))
-        tw, th = ImageDraw.Draw(probe).textbbox((0, 0), text, font=font)[2:]
-        tw, th = int(tw), int(th or size)
+        draw_probe = ImageDraw.Draw(probe)
 
-        # Build a plate-style white badge with black Persian text.
+        def has_arabic(t: str) -> bool:
+            return any("\u0600" <= ch <= "\u06ff" for ch in t)
+
+        def measure(t: str) -> tuple[int, int]:
+            kw = {"direction": "rtl", "language": "fa"} if (_RAQM_OK and has_arabic(t)) else {}
+            box = draw_probe.textbbox((0, 0), t, font=font, **kw)
+            return int(box[2]), int(box[3] or size)
+
+        gap = max(3, size // 5)
+        sizes = [measure(t) for t in parts if t]
+        if not sizes:
+            return frame
+        tw = sum(w for w, _h in sizes) + gap * (len(sizes) - 1)
+        th = max(h for _w, h in sizes)
+
         badge = Image.new("RGB", (tw + pad * 2, th + pad * 2), (245, 247, 250))
         d = ImageDraw.Draw(badge)
         d.rectangle([0, 0, badge.width - 1, badge.height - 1], outline=(20, 26, 34), width=2)
-        d.text((pad, pad - th * 0.15), text, font=font, fill=(16, 20, 26))
-        badge = np.array(badge)
+        cx = pad
+        for t in parts:
+            if not t:
+                continue
+            kw = {"direction": "rtl", "language": "fa"} if (_RAQM_OK and has_arabic(t)) else {}
+            d.text((cx, pad - th * 0.15), t, font=font, fill=(16, 20, 26), **kw)
+            cx += measure(t)[0] + gap
+        badge_arr = np.array(badge)
 
-        bx = max(0, min(x, frame.shape[1] - badge.shape[1]))
-        by = max(0, y - badge.shape[0])
-        if by + badge.shape[0] <= frame.shape[0] and badge.shape[1] <= frame.shape[1]:
-            frame[by : by + badge.shape[0], bx : bx + badge.shape[1]] = cv2.cvtColor(
-                badge, cv2.COLOR_RGB2BGR
+        bx = max(0, min(x, frame.shape[1] - badge_arr.shape[1]))
+        by = max(0, y - badge_arr.shape[0])
+        if by + badge_arr.shape[0] <= frame.shape[0] and badge_arr.shape[1] <= frame.shape[1]:
+            frame[by : by + badge_arr.shape[0], bx : bx + badge_arr.shape[1]] = cv2.cvtColor(
+                badge_arr, cv2.COLOR_RGB2BGR
             )
         return frame
     except Exception:
+        text = " ".join(p for p in parts if p)
         (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
         cv2.rectangle(frame, (x, y - th - 8), (x + tw + 8, y), (80, 200, 90), -1)
         cv2.putText(frame, text, (x + 4, y - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (10, 20, 10), 2)
@@ -334,8 +370,12 @@ def annotate(frame: np.ndarray, dets: List[PlateDetection]) -> np.ndarray:
         color = (80, 200, 90) if ok else (60, 170, 240)
         cv2.rectangle(vis, (x1, y1), (x2, y2), color, 2)
         p = d.parsed
-        label = " ".join(str(x) for x in [p.get("part1", ""), p.get("letter", ""), p.get("part2", "")]).strip()
+        runs = [to_persian_digits(str(p.get("part1", "") or "")), str(p.get("letter", "") or ""),
+                to_persian_digits(str(p.get("part2", "") or ""))]
+        runs = [r for r in runs if r]
+        if not runs:
+            runs = [to_persian_digits(d.plate)]
         if p.get("region"):
-            label = f"{label} - {p['region']}"
-        vis = _persian_label(vis, to_persian_digits(label or d.plate), x1, y1 - 3, ok)
+            runs.append("- " + to_persian_digits(str(p["region"])))
+        vis = _persian_label(vis, runs, x1, y1 - 3, ok)
     return vis

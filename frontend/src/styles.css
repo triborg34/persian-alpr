@@ -312,10 +312,18 @@ code {
 
 
 /* --------------------------------------------------- plate block styling */
-.plate-chip .pp-letter { color: #0f766e; margin: 0 1px; }
+/* The chip is laid out left-to-right on purpose (14 ق 342 14), but each part
+   must resolve its own bidi: a plain `isolate-override` on the chip also forces
+   the LETTER left-to-right, which renders multi-character letters backwards -
+   "الف" came out as "لفا". Digits stay LTR, the letter runs RTL. */
+.plate-chip .pp-num { direction: ltr; unicode-bidi: isolate; }
+.plate-chip .pp-letter {
+  color: #0f766e; margin: 0 1px;
+  direction: rtl; unicode-bidi: isolate;
+}
 .plate-chip.dark .pp-letter { color: #5eead4; }
 .plate-chip .pp-region { color: #64748b; margin-inline-start: 5px; padding-inline-start: 5px;
-  border-inline-start: 1px solid #cbd5e1; }
+  border-inline-start: 1px solid #cbd5e1; direction: ltr; unicode-bidi: isolate; }
 .plate-chip.dark .pp-region { color: #7c93a8; border-inline-start-color: #2a3b4d; }
 
 .plate-hero .pp-letter { color: var(--teal); margin: 0 3px; }
