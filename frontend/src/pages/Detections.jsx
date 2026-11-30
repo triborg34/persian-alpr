@@ -63,7 +63,7 @@ export default function Detections() {
       <div className="card filters" style={{ marginBottom: 12 }}>
         <div className="field">
           <label>شماره پلاک</label>
-          <PlateInput value={f.plate} letters={letters} onChange={(v) => setF({ ...f, plate: v })} />
+          <PlateInput size="sm" value={f.plate} letters={letters} onChange={(v) => setF({ ...f, plate: v })} />
         </div>
         <div className="field">
           <label>دوربین</label>

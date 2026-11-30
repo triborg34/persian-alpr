@@ -427,7 +427,8 @@ code {
 .filters .input {
   padding: 5px 7px; font-size: 12.5px; min-height: 30px; line-height: 1.2;
 }
-.filters > .field:first-child { grid-column: span 2; }   /* plate picker needs room */
+/* The plate picker now draws the plate itself and is only ~130 px wide, so it
+   needs one column; it still takes two when the grid drops to four columns. */
 .filters-actions {
   grid-column: span 2;
   display: flex; gap: 6px; align-items: end; justify-content: flex-end;
@@ -435,6 +436,7 @@ code {
 .filters-actions .btn { white-space: nowrap; flex: 0 0 auto; }
 @media (max-width: 900px) {
   .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .filters > .field:first-child { grid-column: span 2; }
   .filters-actions { grid-column: span 4; justify-content: stretch; }
 }
 @media (max-width: 620px) {
@@ -444,68 +446,70 @@ code {
 
 /* ------------------------------------------------------------- plate input */
 /* The plate itself is LTR like the metal one; the picker inside is RTL. */
-.pi-wrap { position: relative; display: inline-block; }
+.pi-wrap { position: relative; display: inline-block; width: fit-content; max-width: 100%; }
 .pi {
   display: flex; align-items: stretch; direction: ltr;
+  width: fit-content; max-width: 100%;
   border: 1px solid #9aa6b2; border-radius: 6px; overflow: hidden;
   background: #f7f8fa; color: #0d141c;
   transition: box-shadow 0.15s, border-color 0.15s;
 }
 .pi:focus-within { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.25); }
-.pi-md { height: 44px; }
-.pi-sm { height: 34px; }
+.pi-md { height: 34px; }
+.pi-sm { height: 32px; }   /* sits with the 34 px filter inputs without dominating them */
 
 .pi-ir {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 1px; padding: 0 4px; background: #0d141c; color: #f7f8fa;
-  font-size: 7px; line-height: 1; letter-spacing: 0.2px;
+  gap: 0; padding: 0 3px; background: #0d141c; color: #f7f8fa;
+  font-size: 5.5px; line-height: 1.05; letter-spacing: 0.1px;
 }
 .pi-ir b { font-weight: 700; }
 
 .pi-box {
   background: transparent; border: 0; outline: none; text-align: center;
   font-weight: 700; font-variant-numeric: tabular-nums; color: inherit;
-  min-width: 0; padding: 0 2px;
+  min-width: 0; padding: 0 1px;
 }
 .pi-box::placeholder { color: #9aa6b2; font-weight: 600; }
-.pi-md .pi-box { font-size: 17px; }
-.pi-sm .pi-box { font-size: 14px; }
-.pi-left { width: 34px; }
-.pi-middle { width: 52px; }
-.pi-md .pi-left { width: 40px; }
-.pi-md .pi-middle { width: 64px; }
+.pi-md .pi-box { font-size: 13px; }
+.pi-sm .pi-box { font-size: 11.5px; }
+.pi-left { flex: 0 0 auto; width: 22px; }
+.pi-middle { flex: 0 0 auto; width: 34px; }
+.pi-md .pi-left { width: 26px; }
+.pi-md .pi-middle { width: 40px; }
 
 .pi-letter {
   display: flex; align-items: center; justify-content: center;
-  min-width: 38px; padding: 0 6px; border: 0; cursor: pointer;
-  background: transparent; color: inherit; font-weight: 700; font-size: 17px;
+  flex: 0 0 auto; min-width: 22px; padding: 0 3px; border: 0; cursor: pointer; white-space: nowrap;
+  background: transparent; color: inherit; font-weight: 700; font-size: 13px;
   font-family: inherit;
 }
-.pi-sm .pi-letter { min-width: 30px; font-size: 14px; }
+.pi-sm .pi-letter { min-width: 22px; font-size: 11.5px; }
 .pi-letter:hover, .pi-letter:focus-visible, .pi-letter.open { background: #e6eef5; outline: none; }
 .pi-letter.empty { color: #9aa6b2; }
 
 .pi-region {
   display: flex; flex-direction: column; align-items: center;
-  border-inline-start: 1px solid #c8d2dc; min-width: 44px;
+  border-inline-start: 1px solid #c8d2dc;
+  flex: 0 0 auto; width: 30px;
 }
-.pi-md .pi-region { min-width: 50px; }
-.pi-region-lbl { font-size: 8px; line-height: 1; color: #6b7c8f; padding-top: 2px; }
-.pi-code { flex: 1; width: 100%; font-size: 15px; }
-.pi-sm .pi-code { font-size: 13px; }
+.pi-md .pi-region { width: 34px; }
+.pi-region-lbl { font-size: 6px; line-height: 1; color: #6b7c8f; padding-top: 1px; }
+.pi-code { flex: 1; width: 100%; min-width: 0; font-size: 12px; }
+.pi-sm .pi-code { font-size: 11px; }
 
 /* picker */
 .pi-list {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 70;
-  width: 258px; padding: 8px; border-radius: 10px;
+  width: 232px; padding: 6px; border-radius: 9px;
   background: #101a24; border: 1px solid var(--line, #22303d);
   box-shadow: 0 20px 50px -20px rgba(0, 0, 0, 0.8);
 }
-.pi-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.pi-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
 .pi-opt {
-  height: 30px; border: 0; border-radius: 6px; cursor: pointer;
+  height: 26px; border: 0; border-radius: 5px; cursor: pointer;
   background: transparent; color: var(--fg, #e8f1f5); font-family: inherit;
-  font-size: 13px; font-weight: 600; line-height: 1;
+  font-size: 12px; font-weight: 600; line-height: 1;
 }
 .pi-opt:hover, .pi-opt:focus-visible { background: rgba(20, 184, 166, 0.22); outline: none; }
 .pi-opt.other { color: var(--muted, #8fa3b3); }
