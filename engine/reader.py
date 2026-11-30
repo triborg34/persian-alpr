@@ -99,6 +99,8 @@ class PlateReader:
 # yeh (U+06CC) because the typed range contained the Arabic yeh (U+064A) instead,
 # which made every plate ending in ی unreadable.
 PLATE_LETTERS = "ابپتجچحخدذرزژسشصضطظعغفقکگلمنوهی"
+# Letters spelled with several characters, longest first so "الف" wins over "ا".
+MULTI_CHAR_LETTERS = ("الف",)
 LETTER_ALIASES = "يكى"          # Arabic yeh / kaf / alef-maksura written on some plates
 EXTRA = "ءآأئؤ"
 
@@ -183,8 +185,20 @@ def parse_plate(text: str, freezone: str | None = None) -> dict:
                 "region": region, "plate_type": "unknown"}
 
     part1 = s[:letter_idx]
-    letter = s[letter_idx]
-    rest = s[letter_idx + 1 :]
+    # Some letters are spelled with more than one character: "الف" (government /
+    # protocol plates) is written ا ل ف. Taking a single character put the letter
+    # in the wrong place - "23الف23414" parsed as 23 | ا | لف234, which is not a
+    # valid plate and displayed the letter outside the number groups.
+    letter = ""
+    rest = ""
+    for multi in MULTI_CHAR_LETTERS:
+        if s.startswith(multi, letter_idx):
+            letter = multi
+            rest = s[letter_idx + len(multi) :]
+            break
+    if not letter:
+        letter = s[letter_idx]
+        rest = s[letter_idx + 1 :]
     part2 = rest[:-2] if len(rest) > 2 else rest
     region = rest[-2:] if len(rest) >= 2 else ""
     valid = len(part1) == 2 and len(part2) == 3 and len(region) == 2 and region != "00"

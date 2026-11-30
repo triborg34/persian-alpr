@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 import cv2  # noqa: E402
 
-from engine import ALPREngine, parse_plate  # noqa: E402
+from engine import ALPREngine, parse_plate, pretty  # noqa: E402
 from engine.plate_format import decode_full, province_of, usage_of  # noqa: E402
 from engine.reader import normalise_plate, to_latin_digits, to_persian_digits  # noqa: E402
 from engine.safe_io import ascii_slug, imwrite_safe, resolve_snapshot, safe_filename  # noqa: E402
@@ -39,6 +39,17 @@ def test_parsing() -> None:
     d = decode_full(p)
     check("province lookup", d["province"] == "اصفهان", d["province"])
     check("usage lookup", d["usage"] in ("شخصی", "خودروهای شخصی"), d["usage"])
+
+    # "الف" is a three-character letter: taken as a single character it landed in
+    # the wrong place ("23الف23414" -> 23 | ا | لف234) and the plate was invalid.
+    al = decode_full(parse_plate("23الف23414"))
+    check("multi-char letter keeps its place", al["valid"] is True, str(al.get("compact")))
+    check("multi-char letter parsed whole", al["letter"] == "الف", al.get("letter"))
+    check("groups around multi-char letter", (al["part1"], al["part2"], al["region"]) == ("23", "234", "14"),
+          f"{al.get('part1')}/{al.get('part2')}/{al.get('region')}")
+    check("multi-char letter formatted in the middle", pretty(al).startswith("23 الف 234"),
+          pretty(al))
+    check("multi-char letter resolves its usage", al["usage"] == "تشریفات / دولتی", al.get("usage"))
     check("unknown region", province_of("00") == "نامشخص")
     check("taxi usage", usage_of("ت") == "تاکسی")
 
