@@ -59,6 +59,7 @@ def _install_signal_hooks() -> None:
 
     def handler(signum, frame):
         SHUTDOWN.set()
+        _arm_force_exit()
         # hand back to whatever handled this signal before (uvicorn's own handler)
         previous = _PREVIOUS.get(signum)
         if callable(previous):
@@ -79,6 +80,27 @@ def _install_signal_hooks() -> None:
 
 
 _PREVIOUS: dict = {}
+
+
+def _arm_force_exit() -> None:
+    """Last resort: if a stream is stuck in a socket write, leave anyway.
+
+    uvicorn only bounds its graceful wait when --timeout-graceful-shutdown is
+    passed, and `python -m uvicorn backend.main:app` does not pass it, so a
+    connection that cannot be interrupted would hang the console forever. After
+    ALPR_SHUTDOWN_GRACE seconds (default 6) we stop waiting and exit.
+    """
+    import threading as _th
+
+    grace = float(os.environ.get("ALPR_SHUTDOWN_GRACE", "6"))
+
+    def _bail() -> None:
+        time.sleep(grace)
+        if SHUTDOWN.is_set():
+            print(f"[alpr] graceful shutdown exceeded {grace:.0f}s, exiting now", flush=True)
+            os._exit(0)
+
+    _th.Thread(target=_bail, daemon=True, name="alpr-force-exit").start()
 
 
 @asynccontextmanager
@@ -435,7 +457,14 @@ def stop_camera(cid: int) -> dict:
 
 def _mjpeg(cid: int):
     boundary = b"--frame\r\n"
+    sent_seq = -1
+    # Pace the stream. Unpaced it spins as fast as the socket accepts (measured
+    # 273 MB in 4 s), and a slow client then blocks the generator inside the
+    # write, so the shutdown check is never reached - that is what made Ctrl+C
+    # take 30 s with a live camera running.
+    interval = 1.0 / max(1.0, float(os.environ.get("ALPR_PREVIEW_FPS", "12")))
     while not SHUTDOWN.is_set():
+        t0 = time.perf_counter()
         w = manager.by_camera(cid) if manager else None
         if w is None:
             time.sleep(0.5)
@@ -443,10 +472,15 @@ def _mjpeg(cid: int):
             continue
         with w.preview_lock:
             buf = w.preview
-        if buf is None:
-            time.sleep(0.25)
+            seq = w.preview_seq
+        if buf is None or seq == sent_seq:
+            time.sleep(0.05)
             continue
+        sent_seq = seq
         yield boundary + b"Content-Type: image/jpeg\r\nContent-Length: " + str(len(buf)).encode() + b"\r\n\r\n" + buf + b"\r\n"
+        spare = interval - (time.perf_counter() - t0)
+        if spare > 0:
+            time.sleep(spare)
     return
 
 

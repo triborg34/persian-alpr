@@ -80,6 +80,7 @@ class CameraWorker(threading.Thread):
         self.plates_read = 0
         self.preview: Optional[bytes] = None
         self.preview_lock = threading.Lock()
+        self.preview_seq = 0   # bumped per new frame; the MJPEG stream sends only new ones
         self._recent: Dict[str, float] = {}
         self._interval = 1.0 / max(0.2, self.fps_limit)
         # one tracker per camera: votes are per vehicle pass, never shared
@@ -188,6 +189,7 @@ class CameraWorker(threading.Thread):
         if ok:
             with self.preview_lock:
                 self.preview = buf.tobytes()
+                self.preview_seq += 1
 
     def _store(self, det, ms: float, vis, settings: dict | None = None) -> None:
         """Persist the plate crop + the full annotated frame, both with
