@@ -29,15 +29,30 @@ _LETTER_FIX = {
 }
 
 
+# Single-character spellings that must not expand into a word.
+_ONE_TO_ONE = {k: v for k, v in _LETTER_FIX.items() if len(v) == 1}
+# Whole-letter spellings (and their variants) that stay as they are.
+_WORD_LETTERS = {"الف": "الف", "ألف": "الف", "آلف": "الف", "الف ": "الف"}
+
+
 def canonical_letter(ch: str) -> str:
+    """Collapse a letter to one spelling.
+
+    Multi-character letters must not be rebuilt character by character: "الف"
+    used to come out as "الفلف" because its first character «ا» expands to
+    «الف» and the rest (ل ف) were appended to it. That made government plates
+    unknown to the letter table.
+    """
     s = (ch or "").replace("\u200c", "").replace("\u200d", "").strip()
     if not s:
         return ""
+    if s in _WORD_LETTERS:
+        return _WORD_LETTERS[s]
     if s in _LETTER_FIX:
         return _LETTER_FIX[s]
     if len(s) == 1:
         return _LETTER_FIX.get(s, s)
-    return "".join(_LETTER_FIX.get(c, c) for c in s)
+    return "".join(_ONE_TO_ONE.get(c, c) for c in s)
 
 
 def _data_path() -> str:

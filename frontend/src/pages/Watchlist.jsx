@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, toFa } from '../api'
-import PlateSearchInput from '../components/PlateSearchInput.jsx'
+import PlateInput from '../components/PlateInput.jsx'
 
 const BLANK = {
   plate: '', first_name: '', family: '', vehicle: '', list_type: 'whitelist', note: '',
@@ -19,7 +19,7 @@ export default function Watchlist() {
   const load = () => api.watchlist().then(setItems).catch(() => {})
   useEffect(() => {
     load()
-    api.plateData().then((d) => setLetters(d.letters || [])).catch(() => {})
+    api.plateData().then((d) => setLetters(d.letters_detail || (d.letters || []).map((l) => ({ letter: l, label: '' })))).catch(() => {})
   }, [])
 
   const open = () => { setForm({ ...BLANK }); setErr(''); setMsg('') }
@@ -142,7 +142,7 @@ export default function Watchlist() {
 
               <div className="field">
                 <label>شماره پلاک</label>
-                <PlateSearchInput value={form.plate} letters={letters}
+                <PlateInput value={form.plate} letters={letters}
                                   onChange={(v) => setForm({ ...form, plate: v })} />
               </div>
 

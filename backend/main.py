@@ -597,11 +597,20 @@ def plate_data() -> dict:
             areas = sorted({e["area"] for codes in d.by_code.values() for e in codes
                             if e["province"] == prov and e["area"]})
             provinces.append({"name": prov, "areas": areas})
-    letters = [ch for ch in PLATE_LETTERS if ch]
+    # «الف» covers the bare «ا»; showing both would put the same plate letter
+    # twice in the picker.
+    letters = [ch for ch in PLATE_LETTERS if ch and ch != "ا"]
+    # letter -> what that letter means on a plate (شخصی، تاکسی، دولتی …), taken
+    # from carplate_types so the picker can describe the choice.
+    detail = []
+    for letter in ["الف"] + letters:
+        t = d.type_of(letter) if d.ok else None
+        detail.append({"letter": letter, "label": (t or {}).get("label") or "سایر"})
     return {
         "available": d.ok,
         "provinces": provinces,
         "letters": ["الف"] + letters,
+        "letters_detail": detail,
         "types": [{"id": t["id"], "label": t["label"]} for t in d.type_list] if d.ok else [],
     }
 

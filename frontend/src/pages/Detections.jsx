@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, toFa, fmtTime, fmtDate } from '../api'
 import { PlateChip } from './Dashboard.jsx'
-import PlateSearchInput from '../components/PlateSearchInput.jsx'
+import PlateInput from '../components/PlateInput.jsx'
 import JalaliDatePicker from '../components/JalaliDatePicker.jsx'
 import ClockTimePicker from '../components/ClockTimePicker.jsx'
 import ProvinceCityFilter from '../components/ProvinceCityFilter.jsx'
@@ -46,7 +46,7 @@ export default function Detections() {
 
   useEffect(() => {
     api.cameras().then(setCams).catch(() => {})
-    api.plateData().then((d) => setLetters(d.letters || [])).catch(() => {})
+    api.plateData().then((d) => setLetters(d.letters_detail || (d.letters || []).map((l) => ({ letter: l, label: '' })))).catch(() => {})
   }, [])
   useEffect(() => {
     const t = setTimeout(load, 250)
@@ -63,7 +63,7 @@ export default function Detections() {
       <div className="card filters" style={{ marginBottom: 12 }}>
         <div className="field">
           <label>شماره پلاک</label>
-          <PlateSearchInput value={f.plate} letters={letters} onChange={(v) => setF({ ...f, plate: v })} />
+          <PlateInput value={f.plate} letters={letters} onChange={(v) => setF({ ...f, plate: v })} />
         </div>
         <div className="field">
           <label>دوربین</label>

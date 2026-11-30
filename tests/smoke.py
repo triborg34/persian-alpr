@@ -49,7 +49,10 @@ def test_parsing() -> None:
           f"{al.get('part1')}/{al.get('part2')}/{al.get('region')}")
     check("multi-char letter formatted in the middle", pretty(al).startswith("23 الف 234"),
           pretty(al))
-    check("multi-char letter resolves its usage", al["usage"] == "تشریفات / دولتی", al.get("usage"))
+    # «الف» now resolves through plate_data.json (خودروهای دولتی); the static
+    # table says تشریفات / دولتی. Either label means a government plate.
+    check("multi-char letter resolves its usage",
+          al["usage"] in ("تشریفات / دولتی", "خودروهای دولتی"), al.get("usage"))
     check("unknown region", province_of("00") == "نامشخص")
     check("taxi usage", usage_of("ت") == "تاکسی")
 
@@ -197,6 +200,26 @@ def test_plate_data() -> None:
     check("decode_full adds area", bool(full.get("area")), full.get("area"))
     check("decode_full adds usage", bool(full.get("usage")), full.get("usage"))
     check("decode_full adds plate colours", bool(full.get("plate_bg")), str(full.get("plate_bg")))
+
+    # multi-character letter: rebuilding «الف» character by character produced
+    # «الفلف» (its first character «ا» expands to «الف»), which made government
+    # plates unknown to the letter table and to the picker labels.
+    check("word letter stays whole", province_data.canonical_letter("الف") == "الف",
+          province_data.canonical_letter("الف"))
+    check("single alef still expands", province_data.canonical_letter("ا") == "الف",
+          province_data.canonical_letter("ا"))
+    check("government type resolves", (d.type_of("الف") or {}).get("label") == "خودروهای دولتی",
+          str((d.type_of("الف") or {}).get("label")))
+
+    # the plate picker feed: every plate letter with its vehicle class, and the
+    # bare «ا» left out because «الف» covers it
+    from engine.reader import PLATE_LETTERS as _LETTERS
+
+    letters = ["الف"] + [ch for ch in _LETTERS if ch and ch != "ا"]
+    check("picker has 31 letters", len(letters) == 31, str(len(letters)))
+    check("picker has no duplicate alef", "ا" not in letters)
+    labelled = [ch for ch in letters if (d.type_of(ch) or {}).get("label")]
+    check("most letters carry a class label", len(labelled) >= 20, f"{len(labelled)} labelled")
 
 
 def test_freezones() -> None:
