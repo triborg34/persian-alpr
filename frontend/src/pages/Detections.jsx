@@ -60,49 +60,44 @@ export default function Detections() {
 
   return (
     <>
-      <div className="card" style={{ marginBottom: 14 }}>
-        <div className="row">
-          <div className="field" style={{ minWidth: 250 }}>
-            <label>شماره پلاک</label>
-            <PlateSearchInput value={f.plate} letters={letters} onChange={(v) => setF({ ...f, plate: v })} />
-            <div className="hint">دو رقم، حرف، سه رقم و کد استان — هر بخش را می‌توانید خالی بگذارید.</div>
-          </div>
-          <div className="field" style={{ minWidth: 160 }}>
-            <label>دوربین</label>
-            <select className="input" value={f.camera_id} onChange={set('camera_id')}>
-              <option value="">همه دوربین‌ها</option>
-              {cams.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-          </div>
-          <ProvinceCityFilter
-            province={f.province}
-            city={f.area}
-            onChange={({ province, city }) => setF({ ...f, province, area: city })}
-          />
-          <div className="field" style={{ minWidth: 130 }}>
-            <label>وضعیت لیست</label>
-            <select className="input" value={f.list_match} onChange={set('list_match')}>
-              <option value="">همه</option>
-              <option value="blacklist">لیست سیاه</option>
-              <option value="whitelist">لیست سفید</option>
-            </select>
-          </div>
-          <JalaliDatePicker label="از تاریخ" value={f.date_from}
-                            onChange={(v) => setF({ ...f, date_from: v })} />
-          <ClockTimePicker label="از ساعت" value={f.time_from}
-                           onChange={(v) => setF({ ...f, time_from: v })} />
-          <JalaliDatePicker label="تا تاریخ" value={f.date_to}
-                            onChange={(v) => setF({ ...f, date_to: v })} />
-          <ClockTimePicker label="تا ساعت" value={f.time_to}
-                           onChange={(v) => setF({ ...f, time_to: v })} />
-          <div className="row" style={{ marginInlineStart: 'auto' }}>
-            <button className="btn" onClick={() => setF(EMPTY)}>
-              پاک کردن
-            </button>
-            <a className="btn primary" href={api.exportUrl('?' + filterQs)}>خروجی CSV</a>
-          </div>
+      <div className="card filters" style={{ marginBottom: 12 }}>
+        <div className="field">
+          <label>شماره پلاک</label>
+          <PlateSearchInput value={f.plate} letters={letters} onChange={(v) => setF({ ...f, plate: v })} />
+        </div>
+        <div className="field">
+          <label>دوربین</label>
+          <select className="input" value={f.camera_id} onChange={set('camera_id')}>
+            <option value="">همه</option>
+            {cams.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+        </div>
+        <ProvinceCityFilter
+          province={f.province}
+          city={f.area}
+          onChange={({ province, city }) => setF({ ...f, province, area: city })}
+        />
+        <div className="field">
+          <label>لیست</label>
+          <select className="input" value={f.list_match} onChange={set('list_match')}>
+            <option value="">همه</option>
+            <option value="blacklist">سیاه</option>
+            <option value="whitelist">سفید</option>
+          </select>
+        </div>
+        <JalaliDatePicker label="از تاریخ" value={f.date_from}
+                          onChange={(v) => setF({ ...f, date_from: v })} />
+        <ClockTimePicker label="از ساعت" value={f.time_from}
+                         onChange={(v) => setF({ ...f, time_from: v })} />
+        <JalaliDatePicker label="تا تاریخ" value={f.date_to}
+                          onChange={(v) => setF({ ...f, date_to: v })} />
+        <ClockTimePicker label="تا ساعت" value={f.time_to}
+                         onChange={(v) => setF({ ...f, time_to: v })} />
+        <div className="filters-actions">
+          <button className="btn sm" onClick={() => setF(EMPTY)}>پاک کردن</button>
+          <a className="btn sm primary" href={api.exportUrl('?' + filterQs)}>خروجی CSV</a>
         </div>
       </div>
 
