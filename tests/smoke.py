@@ -68,6 +68,7 @@ def test_storage() -> None:
 def test_canonical_and_models() -> None:
     import os
     print("canonical digits + OCR model registry")
+    import numpy as np
     from engine.reader import canonical, normalise_plate
 
     # regression: the Persian yeh (U+06CC) must survive normalisation. It used to
@@ -127,6 +128,35 @@ def test_canonical_and_models() -> None:
         check("chars_v26 digit classes", labels[:10] == list("0123456789"))
         check("chars_v26 yeh is last", labels[38] == "ی", labels[38])
         check("chars_v26 ZWNJ heh maps to heh", labels[31] == labels[32] == "ه")
+
+        # The reader only works on letterboxed crops (stretching the crop or
+        # feeding a whole frame are both wrong); this guards that regression.
+        from engine.chars_reader import CharsPlateReader, letterbox
+        from engine.detector import PlateDetector
+
+        lb = letterbox(np.zeros((40, 200, 3), np.uint8), 416)
+        check("letterbox keeps aspect (pad to square)", lb.shape == (416, 416, 3), str(lb.shape))
+        check("letterbox pads, does not stretch",
+              bool((lb[0, :, :] == 114).all() and (lb[415, :, :] == 114).all()))
+
+        if os.path.exists(os.path.join(ROOT, "models", "plate_yolo.onnx")):
+            reader = CharsPlateReader(os.path.join(ROOT, "models", "chars_best_v26.onnx"),
+                                      os.path.join(ROOT, "models", "chars_v26.labels.json"))
+            det = PlateDetector(os.path.join(ROOT, "models", "plate_yolo.onnx"),
+                                os.path.join(ROOT, "models", "plate_yolo_fallback.onnx"))
+            hits = 0
+            names = []
+            for p in sorted(glob.glob(os.path.join(ROOT, "samples", "img-test", "*.jpg")))[:10]:
+                img = cv2.imread(p)
+                boxes = det.detect(img, 0.35)
+                if not boxes:
+                    names.append(os.path.basename(p) + ":nobox")
+                    continue
+                read = reader.read_best(boxes[0].crop(img), 0.45)
+                okp = parse_plate(read.text)["valid"]
+                hits += bool(okp)
+                names.append(f"{os.path.basename(p)}:{read.text}")
+            check("chars_v26 reads >=90% of samples as valid plates", hits >= 9, f"{hits}/10 {' '.join(names)}")
     else:
         print("  (chars_best_v26.onnx not present, skipping)")
 

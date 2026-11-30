@@ -191,7 +191,7 @@ it live (no restart, running cameras keep going). `GET /api/models` lists the ca
 | id | model | runtime | measured | notes |
 | --- | --- | --- | --- | --- |
 | `platrix` | Dibachain/Platrix CRNN (ONNX) | onnxruntime | **10/10** valid, ~55 ms/img | default, no PyTorch |
-| `chars_v26` | `models/chars_best_v26.onnx` (character detector) | onnxruntime | **9/10** valid, ~340 ms/frame | reads characters, not a crop — see §5.1 |
+| `chars_v26` | `models/chars_best_v26.onnx` (YOLO character detector) | onnxruntime | **10/10** valid, ~40-60 ms/crop | reads a plate crop, see §5.1 |
 | `hezar_plate` | `hezarai/crnn-fa-license-plate-recognition-v2` | torch + hezar | **10/10** valid, ~85 ms/img | needs ~1 GB of wheels |
 | `hezar_base` | `hezarai/crnn-base-fa-v2` | torch + hezar | 0/10 on plates | general printed text, experiments only |
 
@@ -202,20 +202,26 @@ engine keeps the ONNX reader.
 
 ### 5.1 Character-detector models (`chars_v26`)
 
-`models/chars_best_v26.onnx` finds the **characters** of a plate (300 queries: `x1,y1,x2,y2,score,class`)
-instead of reading a crop, and the class list lives next to it in `models/chars_v26.labels.json`
-(39 entries: `0-9`, `D`, `S`, `الف` … `ی`; index 32 is `ه` written with a ZWNJ).
+`models/chars_best_v26.onnx` is a **YOLO character detector**: given a plate crop it returns one box and
+class per character (300 queries of `x1,y1,x2,y2,score,class`), and decoding is just "sort by x, join the
+classes" — the same thing the training pipeline did. The class list lives next to the model in
+`models/chars_v26.labels.json` (39 entries: `0-9`, `D`, `S`, `الف` … `ی`; index 32 is `ه` with a ZWNJ).
 
-Three properties of this model are not obvious and are covered by tests:
+Input handling must match Ultralytics `predict`, i.e. a **letterbox on the crop** (aspect-preserving
+resize + grey pad to a square). Two plausible-looking alternatives were measured and are wrong:
 
-* it needs **frame context**, not a tighter crop — on a tight crop it reads nothing;
-* it wants a **stretched** square input (letterboxing puts every character ~80 px off);
-* it works at **960** px (4/10 at 640, 8/10 at 960–1024, 2/10 at 1280), so the reader uses 960 with a
-  1024 retry, and one pass is shared by every plate on the frame (`read_many`).
+| input | result |
+| --- | --- |
+| letterboxed **crop** (416 px) | **10/10**, ~62 ms |
+| letterboxed crop (320 px) | 9/10, ~39 ms |
+| crop stretched to a square | 3-4/10 (aspect destroyed) |
+| whole frame instead of the crop | 4/10 at 340 ms (glyphs too small) |
 
-Accuracy trade-off on the reference set: Platrix is still 10/10 at ~55 ms, `chars_v26` is 9/10 at
-~340 ms and misses only the smallest plate (160 px wide, ~12 px glyphs). Keep it as an alternative, not
-the default.
+The reader tries 416 first, then 320 and 640 until the decoded string parses as a legal Iranian layout,
+so a marginal plate gets a second opinion instead of a silent bad read.
+
+`chars_v26` is as accurate as the Platrix CRNN (10/10) but ~1.8× slower end to end (~270 ms/frame vs
+~145 ms); keep Platrix as the default and use this when a different opinion is useful.
 
 ### 5.2 Plate detectors — also switchable
 

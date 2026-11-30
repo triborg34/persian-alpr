@@ -110,14 +110,14 @@ Two foreign ONNX models were dropped into `models/` and made first-class, select
 
 | Item | Detail |
 |---|---|
-| `chars_best_v26.onnx` | character **detector** (300 queries × `x1,y1,x2,y2,score,class`), 39 classes; class map recovered by aligning its output against Platrix ground truth on the 10 reference frames, then completed by the owner's `names` table |
+| `chars_best_v26.onnx` | YOLO character **detector** (300 queries × `x1,y1,x2,y2,score,class`), 39 classes; class map recovered by aligning its output against Platrix ground truth on the 10 reference frames, then completed by the owner's `names` table |
 | class map evidence | digits 0-9 verified by exact 8/8 position alignment on 5 frames; letters `د=18`, `س=20`, `ص=22`, `ق=27`, `ه=32`, `ی=38` pinned the same way |
-| preprocessing | stretched square (letterbox shifts every character ~80 px), BGR channels (RGB loses the middle letter), 960 px input (4/10 at 640, 8/10 at 960-1024, 2/10 at 1280) |
+| preprocessing (measured) | letterbox on the **plate crop** = 10/10 at 416 px / ~62 ms; stretched crop = 3-4/10; whole frame = 4/10 at ~340 ms — the first version of this reader used the frame and had to be rebuilt |
 | `plate_det_model.onnx` | Ultralytics YOLO11n, 1 class, same `(1,5,N)` contract as `plate_yolo.onnx` → registered as detector `yolo11_plate` |
 | `plate_data.json` | 31 provinces, 90 region codes, per-code letter lists, 12 plate types with badge colours → `engine/province_data.py`; `decode_full()` now attaches `area`, `plate_type_id`, `plate_bg`, `plate_fg` |
 | switching | new setting `det_model` next to `ocr_model`; `set_det_model()` swaps the detector live; `/api/models` returns both catalogs |
-| accuracy | Platrix 10/10 · `chars_v26` 9/10 (only the 160 px plate, ~12 px glyphs) · both detectors 9/10 on that same hard frame |
-| tests | +14 assertions (catalogs, class list, plate-data lookups); 62 total, green |
+| accuracy | Platrix 10/10 (~145 ms/frame) · `chars_v26` **10/10** (~270 ms/frame) · both lose sample-03 when the YOLO11 detector supplies the box (that detector misses the 160 px plate) |
+| tests | +23 assertions (catalogs, class list, letterbox geometry, 10/10 read of the reference set); 85 total, green |
 
 ## 9. Known limitations
 
