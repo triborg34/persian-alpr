@@ -295,6 +295,25 @@ Both readers emit the same **canonical** plate string (Latin digits, e.g. `81ی3
 dedupe, search and watchlists behave identically whichever model is active; the UI always renders
 Persian digits.
 
+### Per-camera region (ROI)
+
+A camera can be limited to a polygon — the gate lane, one direction of the road — and only plates whose box
+falls inside it are read and stored. Everything outside is ignored, which removes most false hits on
+number plates from other lanes, signs and parked cars.
+
+* **UI:** دوربین‌ها → ویرایش → «ناحیه تشخیص (ROI)». The still frame is shown; click to add points,
+  «کل قاب مستطیلی» fills the frame as a starting rectangle, «پاک کردن ناحیه» goes back to the whole frame.
+  The live preview dims everything outside the region so you can see what is being watched.
+* **API:** `region` on `POST/PUT /api/cameras` as normalised points `[[0.1,0.2],[0.6,0.2],[0.6,0.9]]`
+  (3–64 points, each 0..1, clamped). `null`/`[]` = whole frame. Invalid polygons are rejected with 400.
+  `DELETE /api/cameras/{id}/region` clears it.
+* **CLI:** `--region "0.1,0.2 0.6,0.2 0.6,0.9"` (JSON also accepted).
+
+Coordinates are **normalised**, so the region keeps working if you switch from the main to the sub stream
+or change resolution. A box counts as inside when its centre is inside, or at least half of eight sampled
+points are — a plate straddling the line is not dropped by a single-pixel miss. With the vehicle gate on,
+vehicles outside the region are skipped too, which is where the time saving comes from.
+
 ### Stopping the server
 
 One `Ctrl+C` is enough: the MJPEG preview and the WebSocket poll a shutdown flag that the SIGINT/SIGTERM

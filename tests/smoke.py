@@ -351,6 +351,50 @@ def test_rich_detection_columns() -> None:
                 os.environ[key] = val
 
 
+def test_region() -> None:
+    print("per-camera region of interest")
+    from engine import region as R
+
+    tri = R.normalise([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9]])
+    check("polygon accepted", tri is not None and len(tri) == 3, str(tri))
+    check("two points rejected", R.normalise([[0.1, 0.1], [0.9, 0.9]]) is None)
+    check("degenerate line rejected", R.normalise([[0.1, 0.1], [0.2, 0.2], [0.3, 0.3]]) is None)
+    check("coords clamped to 0..1", R.normalise([[-3, 0.5], [2, 0.5], [0.5, 5]])[0][0] == 0.0)
+    check("json round-trip", R.from_json(R.to_json(tri)) == tri, str(R.to_json(tri)))
+    check("empty means whole frame", R.normalise([]) is None and R.normalise(None) is None)
+
+    left = [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]]
+    right = [[0.75, 0.0], [1.0, 0.0], [1.0, 1.0], [0.75, 1.0]]
+
+    class Box:
+        def __init__(self, x1, y1, x2, y2):
+            self.x1, self.y1, self.x2, self.y2 = x1, y1, x2, y2
+
+    plate = Box(150, 153, 442, 216)
+    check("box inside region kept", len(R.filter_boxes([plate], left, 640, 480)) == 1)
+    check("box outside region dropped", R.filter_boxes([plate], right, 640, 480) == [])
+    check("no region keeps everything", len(R.filter_boxes([plate], None, 640, 480)) == 1)
+
+    cli_pts = [[0.1, 0.2], [0.6, 0.2], [0.6, 0.9]]
+    check("cli form parses", R.parse_cli("0.1,0.2 0.6,0.2 0.6,0.9") == R.normalise(cli_pts),
+          str(R.parse_cli("0.1,0.2 0.6,0.2 0.6,0.9")))
+    check("cli json form parses", R.parse_cli("[[0.1,0.2],[0.6,0.2],[0.6,0.9]]") == R.normalise(cli_pts))
+    check("bad cli form rejected", R.parse_cli("0.1,0.2 0.6") is None)
+    check("area reported", abs(R.polygon_area(tri) - 0.32) < 1e-6, str(R.polygon_area(tri)))
+
+    # endpoint behaviour: a frame whose only plate is outside the region reports nothing
+    import glob
+
+    engine = ALPREngine(os.path.join(ROOT, "models"))
+    samples = sorted(glob.glob(os.path.join(ROOT, "samples", "img-test", "*.jpg")))
+    if samples:
+        img = cv2.imread(samples[6])
+        full, _ = engine.process_frame(img, det_conf=0.30, ocr_conf=0.45, min_plate_px=0)
+        empty, _ = engine.process_frame(img, det_conf=0.30, ocr_conf=0.45, min_plate_px=0, region=right)
+        if full:
+            check("region can suppress a real plate", len(empty) == 0, f"{len(empty)} kept")
+
+
 def test_engine() -> None:
     print("engine")
     eng = ALPREngine(os.path.join(ROOT, "models"))
@@ -381,6 +425,7 @@ if __name__ == "__main__":
     test_tracker()
     test_vehicle_gate()
     test_rich_detection_columns()
+    test_region()
     test_engine()
     print()
     if FAILS:

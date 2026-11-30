@@ -13,6 +13,7 @@ from backend import db
 from backend.grabber import FreshestFrame
 from backend.settings import store
 from engine import ALPREngine, annotate, imwrite_safe, safe_filename
+from engine import region as region_mod
 
 PREVIEW_W = 720
 FRAME_W = 1280  # stored full-frame snapshot width
@@ -87,6 +88,7 @@ class CameraWorker(threading.Thread):
         from engine.tracker import PlateTracker
 
         self.tracker = PlateTracker()
+        self.region = region_mod.from_json(cam.get("region"))
         self.grabber: Optional[FreshestFrame] = None
 
     # -------------------------------------------------------------------- run
@@ -151,8 +153,12 @@ class CameraWorker(threading.Thread):
                 refine=bool(s.get("refine", 1)),
                 refine_below_px=int(s.get("refine_below_px", 260)),
                 tracker=self.tracker if s.get("use_tracker", 1) else None,
+                region=self.region,
             )
             vis = annotate(frame, dets) if dets else frame
+            if self.region:
+                # show the operator which part of the frame is being watched
+                vis = region_mod.dim_outside(vis, self.region, 0.55)
             self._publish_preview(vis)
 
             dedupe = float(s["dedupe_s"])

@@ -120,6 +120,30 @@ Two foreign ONNX models were dropped into `models/` and made first-class, select
 | accuracy | Platrix 10/10 (~145 ms/frame) · `chars_v26` **10/10** (~270 ms/frame) · both lose sample-03 when the YOLO11 detector supplies the box (that detector misses the 160 px plate) |
 | tests | +23 assertions (catalogs, class list, letterbox geometry, 10/10 read of the reference set); 85 total, green |
 
+## 8d. Round 10 — per-camera region of interest
+
+A camera can be restricted to a polygon; only plates inside it are read and stored.
+
+| Piece | Detail |
+|---|---|
+| `engine/region.py` | normalised (0..1) polygons: validation (3-64 points, clamped, degenerate rejected), shoelace area, point-in-polygon, box test (centre, else 5/8 sampled points), `dim_outside` for preview feedback |
+| pipeline | region filters plate boxes before reading, filters vehicles before the gate looks inside them, and re-checks after refine; `process_frame(region=...)` |
+| storage | `cameras.region` TEXT (JSON) via the MIGRATIONS map; CRUD honours it |
+| API | `region` on create/update (400 on an invalid polygon), `DELETE /api/cameras/{id}/region`, parsed list in `GET /api/cameras` |
+| UI | `RegionEditor` draws the polygon over a still frame; region column in the camera table; live preview dims outside the region |
+| CLI | `--region "0.1,0.2 0.6,0.2 0.6,0.9"` |
+
+Verified with three cameras on the same video, 16 s each:
+
+| camera | region | frames processed | plates read |
+|---|---|---|---|
+| all-frame | none | 95 | 10 |
+| empty-roi | strip with no plate | 115 | **0** |
+| gate-lane | polygon around the plates | 33 | 9 |
+
+So the ROI suppresses work rather than the frames: the empty-region camera kept processing frames and
+reported nothing, while the lane camera kept recording.
+
 ## 9. Known limitations
 
 ## 8c. Round 9 — the hard frames (small, distant, fast)

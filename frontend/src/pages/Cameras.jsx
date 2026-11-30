@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api, toFa } from '../api'
+import RegionEditor from '../components/RegionEditor.jsx'
 
-const BLANK = { name: '', url: '', direction: 'both', fps_limit: 4, conf: 0, enabled: true, always_on: true }
+const BLANK = { name: '', url: '', direction: 'both', fps_limit: 4, conf: 0, enabled: true, always_on: true, region: [] }
 
 const STATUS_FA = {
   online: 'آنلاین', connecting: 'اتصال…', reconnecting: 'اتصال مجدد', offline: 'قطع',
@@ -75,6 +76,7 @@ export default function Cameras() {
               <th>FPS</th>
               <th>آستانه</th>
               <th>وضعیت</th>
+              <th>ناحیه</th>
               <th>پلاک خوانده‌شده</th>
               <th></th>
             </tr>
@@ -94,6 +96,11 @@ export default function Cameras() {
                     {STATUS_FA[c.state?.status] || c.state?.status || '—'}
                   </span>
                 </td>
+                <td>
+                  {Array.isArray(c.region) && c.region.length >= 3
+                    ? <span className="tag green">{toFa(c.region.length)} نقطه</span>
+                    : <span className="muted">کل قاب</span>}
+                </td>
                 <td className="mono muted">{toFa(c.state?.plates_read ?? 0)}</td>
                 <td>
                   <div className="row" style={{ gap: 6 }}>
@@ -104,7 +111,7 @@ export default function Cameras() {
               </tr>
             ))}
             {cams.length === 0 && (
-              <tr><td colSpan={8}><div className="empty">دوربینی ثبت نشده است</div></td></tr>
+              <tr><td colSpan={9}><div className="empty">دوربینی ثبت نشده است</div></td></tr>
             )}
           </tbody>
         </table>
@@ -169,6 +176,15 @@ export default function Cameras() {
                 <input type="checkbox" checked={!!form.always_on} onChange={(e) => setForm({ ...form, always_on: e.target.checked })} />
                 راه‌اندازی خودکار پس از شروع سرور
               </label>
+              <RegionEditor
+                cameraId={form.id}
+                value={form.region || []}
+                onChange={(pts) => setForm({ ...form, region: pts })}
+              />
+              <div className="hint">
+                فقط پلاک‌هایی ثبت می‌شوند که داخل این ناحیه باشند؛ بیرون ناحیه نادیده گرفته می‌شود.
+                اگر ناحیه خالی بماند، کل قاب بررسی می‌شود.
+              </div>
             </div>
             <div className="right" style={{ marginTop: 16 }}>
               <button className="btn" onClick={() => setForm(null)}>انصراف</button>

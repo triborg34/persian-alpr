@@ -63,6 +63,9 @@ def main() -> int:
     ap.add_argument("--ocr-model", default=os.environ.get("ALPR_OCR_MODEL", ""), help="reader id (see /api/models): platrix, chars_v26, hezar_plate")
     ap.add_argument("--det-model", default=os.environ.get("ALPR_DET_MODEL", ""), help="plate detector id: platrix_yolo8, yolo11_plate")
     ap.add_argument("--vehicle-gate", action="store_true", help="detect cars first, then plates inside them")
+    ap.add_argument("--region", default=os.environ.get("ALPR_REGION", ""),
+                    help="only read plates inside this region: normalized polygon "
+                         "\"0.1,0.2 0.6,0.2 0.6,0.9\" (or JSON), same idea as a camera region")
     ap.add_argument("--veh-conf", type=float, default=float(os.environ.get("ALPR_VEH_CONF", 0.35)))
     ap.add_argument("--no-refine", action="store_true", help="disable the native-resolution second pass")
     ap.add_argument("--no-track", action="store_true", help="disable multi-frame voting (video/stream)")
@@ -78,10 +81,20 @@ def main() -> int:
     if args.det_model:
         if not engine.set_det_model(args.det_model):
             print(f"detector {args.det_model} is not loadable, keeping {engine.det_model}")
+    region_pts = None
+    if args.region:
+        from engine.region import describe, parse_cli
+
+        region_pts = parse_cli(args.region)
+        if region_pts is None:
+            print(f"invalid --region {args.region!r}: need >=3 points in 0..1", file=sys.stderr)
+            return 2
+        print(f"region: {describe(region_pts)}")
     run_kw = dict(
         vehicle_gate=args.vehicle_gate,
         veh_conf=args.veh_conf,
         refine=not args.no_refine,
+        region=region_pts,
     )
     from engine.tracker import PlateTracker
 

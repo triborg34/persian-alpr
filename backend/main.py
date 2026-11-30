@@ -148,6 +148,8 @@ class CameraIn(BaseModel):
     conf: float = 0.35
     enabled: bool = True
     always_on: bool = True
+    # normalised polygon [[x,y], ...] in 0..1; null/empty = whole frame
+    region: list[list[float]] | None = None
 
 
 class WatchIn(BaseModel):
@@ -390,18 +392,36 @@ async def recognize_annotated(file: UploadFile = File(...)) -> Response:
 # -------------------------------------------------------------------- cameras
 @app.get("/api/cameras")
 def get_cameras() -> List[dict]:
+    from engine import region as region_mod
+
     out = []
     for c in db.list_cameras():
+        c["region"] = region_mod.from_json(c.get("region"))
         st = manager.by_camera(int(c["id"])) if manager else None
         c["state"] = st.snapshot_state() if st else {"status": "stopped", "frames_read": 0, "plates_read": 0}
         out.append(c)
     return out
 
 
+def _region_json(cam: CameraIn) -> Optional[str]:
+    """Validate a camera region; raises 400 with a readable reason."""
+    if cam.region is None:
+        return None
+    from engine import region as region_mod
+
+    pts = region_mod.normalise(cam.region)
+    if pts is None:
+        raise HTTPException(
+            400,
+            "ناحیه نامعتبر است: حداقل ۳ نقطه در بازه ۰ تا ۱ لازم است (مثلاً [[0.1,0.2],[0.6,0.2],[0.6,0.9]])",
+        )
+    return region_mod.to_json(pts)
+
+
 @app.post("/api/cameras")
 def create_camera(cam: CameraIn) -> dict:
     cid = db.add_camera(cam.name, cam.url, cam.direction, cam.fps_limit, cam.conf)
-    db.update_camera(cid, enabled=cam.enabled, always_on=cam.always_on)
+    db.update_camera(cid, enabled=cam.enabled, always_on=cam.always_on, region=_region_json(cam))
     row = db.get_camera(cid)
     if manager and cam.enabled:
         manager.start(row)
@@ -421,6 +441,7 @@ def put_camera(cid: int, cam: CameraIn) -> dict:
         conf=cam.conf,
         enabled=cam.enabled,
         always_on=cam.always_on,
+        region=_region_json(cam) if cam.region is not None else (db.get_camera(cid) or {}).get("region"),
     )
     row = db.get_camera(cid)
     if manager:
@@ -493,6 +514,19 @@ def _placeholder() -> bytes:
 @app.get("/api/preview/{cid}")
 def preview(cid: int) -> StreamingResponse:
     return StreamingResponse(_mjpeg(cid), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.delete("/api/cameras/{cid}/region")
+def clear_region(cid: int) -> dict:
+    if not db.get_camera(cid):
+        raise HTTPException(404, "camera not found")
+    db.execute("UPDATE cameras SET region=NULL WHERE id=?", (cid,))
+    row = db.get_camera(cid)
+    if manager:
+        manager.stop(cid)
+        if row and row.get("enabled"):
+            manager.start(row)
+    return {"cleared": cid}
 
 
 @app.get("/api/preview/{cid}/frame")

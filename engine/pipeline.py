@@ -21,6 +21,7 @@ try:  # Pillow built with libraqm: Persian shaping + bidi in the frame overlay
 except Exception:  # pragma: no cover - Pillow missing/older
     _RAQM_OK = False
 from .vehicle_gate import VehicleGate, crop_pad
+from . import region as region_mod
 
 
 @dataclass
@@ -140,7 +141,7 @@ class ALPREngine:
     # ------------------------------------------------------------ box search
     def _search(self, frame: np.ndarray, det_conf: float, use_fallback: bool,
                 min_plate_px: int, vehicle_gate: bool, veh_conf: float,
-                gate_fallback: bool) -> tuple[List[PlateBox], dict]:
+                gate_fallback: bool, region=None) -> tuple[List[PlateBox], dict]:
         """Where to look for plates: whole frame, or inside detected vehicles.
 
         With the gate on, each vehicle is cropped at native resolution and the
@@ -151,6 +152,9 @@ class ALPREngine:
         tags: dict = {}
         if vehicle_gate and self.vehicles is not None:
             vehicles = self.vehicles.detect(frame, veh_conf)
+            if region:
+                # Only vehicles inside the region are worth a plate search.
+                vehicles = region_mod.filter_boxes(vehicles, region, frame.shape[1], frame.shape[0])
             if vehicles:
                 boxes: List[PlateBox] = []
                 for v in vehicles:
@@ -174,7 +178,10 @@ class ALPREngine:
                     return boxes, tags
             if not gate_fallback:
                 return [], tags
-        return self.detector.detect(frame, det_conf, use_fallback, min_plate_px), tags
+        boxes = self.detector.detect(frame, det_conf, use_fallback, min_plate_px)
+        if region:
+            boxes = region_mod.filter_boxes(boxes, region, frame.shape[1], frame.shape[0])
+        return boxes, tags
 
     def _refine(self, frame: np.ndarray, box: PlateBox, det_conf: float, grow: float = 1.9) -> tuple[PlateBox, bool]:
         """Second plate pass on a native-resolution crop around a coarse box.
@@ -220,6 +227,7 @@ class ALPREngine:
         refine: bool = False,
         refine_below_px: int = 260,
         tracker=None,
+        region=None,
     ) -> tuple[List[PlateDetection], float]:
         """Read every plate in one frame.
 
@@ -229,6 +237,10 @@ class ALPREngine:
         ``tracker`` (an ``engine.tracker.PlateTracker``, one per camera) enables
         multi-frame voting: a plate seen on several frames keeps the most-voted
         read instead of whichever frame happened to be decoded first.
+
+        ``region`` is a normalised polygon (0..1 points, see engine/region.py).
+        Only detections whose box falls inside it are read, and with the vehicle
+        gate on, only vehicles inside it are searched.
         """
         if ocr_model and ocr_model != self.ocr_model:
             self.set_ocr_model(ocr_model)
@@ -238,9 +250,13 @@ class ALPREngine:
         ocr_conf = self.ocr_conf if ocr_conf is None else float(ocr_conf)
         t0 = time.perf_counter()
         out: List[PlateDetection] = []
+        pts = region_mod.normalise(region)
         boxes, tags = self._search(
-            frame, det_conf, use_fallback, min_plate_px, vehicle_gate, veh_conf, gate_fallback
+            frame, det_conf, use_fallback, min_plate_px, vehicle_gate, veh_conf, gate_fallback, pts
         )
+        if pts:
+            # Re-check after the gate: a refined box can move back out of the ROI.
+            boxes = region_mod.filter_boxes(boxes, pts, frame.shape[1], frame.shape[0])
         boxes = boxes[:max_plates]
 
         refined_flags: dict = {}

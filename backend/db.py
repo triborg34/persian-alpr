@@ -98,6 +98,8 @@ MIGRATIONS = {
     "votes": "ALTER TABLE detections ADD COLUMN votes INTEGER",
     "track_id": "ALTER TABLE detections ADD COLUMN track_id INTEGER",
     "plate_color": "ALTER TABLE detections ADD COLUMN plate_color TEXT",
+    # per-camera region of interest, normalised polygon as JSON
+    "cam_region": "ALTER TABLE cameras ADD COLUMN region TEXT",
 }
 
 
@@ -184,7 +186,7 @@ def add_camera(name: str, url: str, direction: str = "both", fps_limit: float = 
 
 
 def update_camera(cid: int, **fields: Any) -> None:
-    allowed = {"name", "url", "direction", "enabled", "always_on", "fps_limit", "conf"}
+    allowed = {"name", "url", "direction", "enabled", "always_on", "fps_limit", "conf", "region"}
     sets, vals = [], []
     for k, v in fields.items():
         if k in allowed and v is not None:
