@@ -66,6 +66,25 @@ CREATE TABLE IF NOT EXISTS watchlist (
 """
 
 
+def use_path(path: str) -> None:
+    """Point the module at another database file (tests, tooling, migrations).
+
+    ``DB_PATH`` is read at import time and the connection is cached per thread,
+    so switching databases at runtime needs an explicit reset - assigning the env
+    var after import does nothing.
+    """
+    global DB_PATH, _initialised
+    DB_PATH = os.path.abspath(path)
+    conn = getattr(_local, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    _local.conn = None
+    _initialised = False
+
+
 def connect() -> sqlite3.Connection:
     global _initialised
     conn = getattr(_local, "conn", None)
@@ -245,6 +264,7 @@ def query_detections(
     date_to: str | None = None,
     limit: int = 100,
     offset: int = 0,
+    area: str | None = None,
 ) -> List[Dict[str, Any]]:
     sql = "SELECT * FROM detections WHERE 1=1"
     p: List[Any] = []
@@ -257,15 +277,20 @@ def query_detections(
     if province:
         sql += " AND province=?"
         p.append(province)
+    if area:
+        sql += " AND area=?"
+        p.append(area)
     if list_match:
         sql += " AND list_match=?"
         p.append(list_match)
+    # date_from / date_to accept a plain date (whole day) or a full timestamp
+    # ("2026-01-31T14:30"), so the UI can filter by time as well as by day.
     if date_from:
         sql += " AND ts >= ?"
-        p.append(date_from)
+        p.append(date_from if "T" in date_from else date_from + "T00:00:00")
     if date_to:
         sql += " AND ts <= ?"
-        p.append(date_to + "T23:59:59")
+        p.append(date_to if "T" in date_to else date_to + "T23:59:59")
     sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
     p += [limit, offset]
     return rows(sql, p)

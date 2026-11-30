@@ -545,6 +545,7 @@ def detections(
     plate: str | None = None,
     camera_id: int | None = None,
     province: str | None = None,
+    area: str | None = None,
     list_match: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
@@ -552,9 +553,36 @@ def detections(
     offset: int = 0,
 ) -> dict:
     items = db.query_detections(
-        plate, camera_id, province, list_match, date_from, date_to, min(limit, 500), offset
+        plate, camera_id, province, list_match, date_from, date_to, min(limit, 500), offset, area
     )
     return {"count": len(items), "items": items}
+
+
+@app.get("/api/plate_data")
+def plate_data() -> dict:
+    """Provinces with their sub-regions and the plate letters, for the UI filters.
+
+    Comes from models/plate_data.json; the letters are the ones legal on Iranian
+    plates (used by the plate search selector, so it can never suggest a letter
+    that cannot appear on a plate).
+    """
+    from engine.province_data import data as plate_db
+    from engine.reader import PLATE_LETTERS
+
+    d = plate_db()
+    provinces = []
+    if d.ok:
+        for prov in d.provinces:
+            areas = sorted({e["area"] for codes in d.by_code.values() for e in codes
+                            if e["province"] == prov and e["area"]})
+            provinces.append({"name": prov, "areas": areas})
+    letters = [ch for ch in PLATE_LETTERS if ch]
+    return {
+        "available": d.ok,
+        "provinces": provinces,
+        "letters": ["الف"] + letters,
+        "types": [{"id": t["id"], "label": t["label"]} for t in d.type_list] if d.ok else [],
+    }
 
 
 @app.get("/api/detections/export.csv")

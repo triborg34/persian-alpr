@@ -24,6 +24,7 @@ export const api = {
   startCamera: (id) => req(`/cameras/${id}/start`, { method: 'POST' }),
   stopCamera: (id) => req(`/cameras/${id}/stop`, { method: 'POST' }),
   detections: (q = '') => req('/detections' + q),
+  plateData: () => req('/plate_data'),
   watchlist: () => req('/watchlist'),
   addWatch: (body) => req('/watchlist', { method: 'POST', body: JSON.stringify(body) }),
   deleteWatch: (id) => req(`/watchlist/${id}`, { method: 'DELETE' }),

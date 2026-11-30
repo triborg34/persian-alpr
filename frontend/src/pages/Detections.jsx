@@ -1,17 +1,40 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, toFa, fmtTime, fmtDate, PROVINCES } from '../api'
+import { api, toFa, fmtTime, fmtDate } from '../api'
 import { PlateChip } from './Dashboard.jsx'
+import PlateSearchInput from '../components/PlateSearchInput.jsx'
+import JalaliDatePicker from '../components/JalaliDatePicker.jsx'
+import ClockTimePicker from '../components/ClockTimePicker.jsx'
+import ProvinceCityFilter from '../components/ProvinceCityFilter.jsx'
+
+const EMPTY = {
+  plate: '', camera_id: '', province: '', area: '', list_match: '',
+  date_from: '', date_to: '', time_from: '', time_to: '',
+}
+
+const todayISO = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 export default function Detections() {
   const [items, setItems] = useState([])
   const [cams, setCams] = useState([])
-  const [f, setF] = useState({ plate: '', camera_id: '', province: '', list_match: '', date_from: '', date_to: '' })
+  const [letters, setLetters] = useState([])
+  const [f, setF] = useState(EMPTY)
   const [busy, setBusy] = useState(false)
   const [limit, setLimit] = useState(100)
 
+  // the pickers keep a date and a time apart; the API takes one timestamp
   const filterQs = useMemo(() => {
     const p = new URLSearchParams()
-    Object.entries(f).forEach(([k, v]) => v && p.set(k, v))
+    Object.entries(f).forEach(([k, v]) => {
+      if (!v) return
+      if (k === 'time_from' || k === 'time_to') return
+      p.set(k, v)
+    })
+    if (f.date_from) p.set('date_from', f.time_from ? `${f.date_from}T${f.time_from}` : f.date_from)
+    if (f.date_to) p.set('date_to', f.time_to ? `${f.date_to}T${f.time_to}` : f.date_to)
+    if (f.time_from && !f.date_from) p.set('date_from', `${todayISO()}T${f.time_from}`)
     return p.toString()
   }, [f])
   const qs = useMemo(() => `?${filterQs}&limit=${limit}`, [filterQs, limit])
@@ -23,6 +46,7 @@ export default function Detections() {
 
   useEffect(() => {
     api.cameras().then(setCams).catch(() => {})
+    api.plateData().then((d) => setLetters(d.letters || [])).catch(() => {})
   }, [])
   useEffect(() => {
     const t = setTimeout(load, 250)
@@ -38,9 +62,10 @@ export default function Detections() {
     <>
       <div className="card" style={{ marginBottom: 14 }}>
         <div className="row">
-          <div className="field" style={{ minWidth: 170 }}>
+          <div className="field" style={{ minWidth: 250 }}>
             <label>شماره پلاک</label>
-            <input className="input" placeholder="مثلاً 55د632 یا 632" value={f.plate} onChange={set('plate')} />
+            <PlateSearchInput value={f.plate} letters={letters} onChange={(v) => setF({ ...f, plate: v })} />
+            <div className="hint">دو رقم، حرف، سه رقم و کد استان — هر بخش را می‌توانید خالی بگذارید.</div>
           </div>
           <div className="field" style={{ minWidth: 160 }}>
             <label>دوربین</label>
@@ -51,15 +76,11 @@ export default function Detections() {
               ))}
             </select>
           </div>
-          <div className="field" style={{ minWidth: 140 }}>
-            <label>استان</label>
-            <select className="input" value={f.province} onChange={set('province')}>
-              <option value="">همه</option>
-              {PROVINCES.map((p) => (
-                <option key={p} value={p}>{p}</option>
-              ))}
-            </select>
-          </div>
+          <ProvinceCityFilter
+            province={f.province}
+            city={f.area}
+            onChange={({ province, city }) => setF({ ...f, province, area: city })}
+          />
           <div className="field" style={{ minWidth: 130 }}>
             <label>وضعیت لیست</label>
             <select className="input" value={f.list_match} onChange={set('list_match')}>
@@ -68,16 +89,16 @@ export default function Detections() {
               <option value="whitelist">لیست سفید</option>
             </select>
           </div>
-          <div className="field" style={{ minWidth: 145 }}>
-            <label>از تاریخ</label>
-            <input type="date" className="input" value={f.date_from} onChange={set('date_from')} />
-          </div>
-          <div className="field" style={{ minWidth: 145 }}>
-            <label>تا تاریخ</label>
-            <input type="date" className="input" value={f.date_to} onChange={set('date_to')} />
-          </div>
+          <JalaliDatePicker label="از تاریخ" value={f.date_from}
+                            onChange={(v) => setF({ ...f, date_from: v })} />
+          <ClockTimePicker label="از ساعت" value={f.time_from}
+                           onChange={(v) => setF({ ...f, time_from: v })} />
+          <JalaliDatePicker label="تا تاریخ" value={f.date_to}
+                            onChange={(v) => setF({ ...f, date_to: v })} />
+          <ClockTimePicker label="تا ساعت" value={f.time_to}
+                           onChange={(v) => setF({ ...f, time_to: v })} />
           <div className="row" style={{ marginInlineStart: 'auto' }}>
-            <button className="btn" onClick={() => setF({ plate: '', camera_id: '', province: '', list_match: '', date_from: '', date_to: '' })}>
+            <button className="btn" onClick={() => setF(EMPTY)}>
               پاک کردن
             </button>
             <a className="btn primary" href={api.exportUrl('?' + filterQs)}>خروجی CSV</a>

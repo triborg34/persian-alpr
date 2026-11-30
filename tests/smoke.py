@@ -310,15 +310,13 @@ def test_rich_detection_columns() -> None:
     import tempfile
     import numpy as np
 
-    saved_db = os.environ.get("ALPR_DB")
-    saved_snap = os.environ.get("ALPR_SNAPSHOTS")
-    os.environ["ALPR_DB"] = tempfile.mktemp(suffix=".db")
-    os.environ["ALPR_SNAPSHOTS"] = tempfile.mkdtemp()
-    try:
-        from backend import cameras, db as _db
+    from backend import db as _db
 
-        _db._initialised = False
-        _db.connect()
+    saved_path = _db.DB_PATH
+    _db.use_path(tempfile.mktemp(suffix=".db"))
+    try:
+        from backend import cameras
+
         cols = [r[1] for r in _db.connect().execute("PRAGMA table_info(detections)")]
         for col in ("area", "vehicle", "votes", "track_id", "plate_color"):
             check(f"detections has {col}", col in cols, str(cols))
@@ -343,12 +341,7 @@ def test_rich_detection_columns() -> None:
         check("stored track id", row["track_id"] == 11, str(row["track_id"]))
         check("stored plate colour", row["plate_color"] == parsed["plate_bg"], str(row["plate_color"]))
     finally:
-        _db._initialised = False
-        for key, val in (("ALPR_DB", saved_db), ("ALPR_SNAPSHOTS", saved_snap)):
-            if val is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = val
+        _db.use_path(saved_path)
 
 
 def test_region() -> None:
@@ -395,6 +388,43 @@ def test_region() -> None:
             check("region can suppress a real plate", len(empty) == 0, f"{len(empty)} kept")
 
 
+def test_report_filters() -> None:
+    print("report filters (area + date/time window)")
+    import tempfile
+
+    from backend import db as _db
+
+    saved_path = _db.DB_PATH
+    _db.use_path(tempfile.mktemp(suffix=".db"))
+    try:
+        _db.connect()
+        for ts, plate, prov, area in [
+            ("2026-01-30T08:15:00", "81ی32244", "تهران", "تهران"),
+            ("2026-01-30T19:45:00", "23الف23414", "خوزستان", "اهواز"),
+            ("2026-01-31T09:10:00", "39س28113", "خوزستان", "آبادان"),
+            ("2026-01-31T22:05:00", "52ه44713", "اصفهان", "اصفهان"),
+        ]:
+            _db.add_detection({"ts": ts, "plate": plate, "plate_display": plate,
+                               "province": prov, "area": area, "det_conf": 0.9, "ocr_conf": 0.9})
+
+        def n(**kw):
+            return len(_db.query_detections(**kw))
+
+        check("all rows", n() == 4, str(n()))
+        check("province filter", n(province="خوزستان") == 2, str(n(province="خوزستان")))
+        check("city filter", n(area="اهواز") == 1, str(n(area="اهواز")))
+        check("province + city", n(province="خوزستان", area="آبادان") == 1)
+        check("day-only from/to", n(date_from="2026-01-30", date_to="2026-01-30") == 2,
+              str(n(date_from="2026-01-30", date_to="2026-01-30")))
+        check("time window narrows it", n(date_from="2026-01-30T19:00", date_to="2026-01-30T20:00") == 1,
+              str(n(date_from="2026-01-30T19:00", date_to="2026-01-30T20:00")))
+        check("time window excludes", n(date_from="2026-01-30T21:00", date_to="2026-01-30T23:00") == 0)
+        check("province + time", n(province="خوزستان", date_from="2026-01-31T00:00",
+                                   date_to="2026-01-31T23:59") == 1)
+    finally:
+        _db.use_path(saved_path)
+
+
 def test_engine() -> None:
     print("engine")
     eng = ALPREngine(os.path.join(ROOT, "models"))
@@ -426,6 +456,7 @@ if __name__ == "__main__":
     test_vehicle_gate()
     test_rich_detection_columns()
     test_region()
+    test_report_filters()
     test_engine()
     print()
     if FAILS:
