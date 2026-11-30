@@ -220,7 +220,8 @@ class CameraWorker(threading.Thread):
             if not imwrite_safe(os.path.join(db.SNAPSHOT_DIR, frame_name), full, quality=85):
                 frame_name = None
 
-        match = db.match_watch(det.plate)
+        person = db.watch_for(det.plate)
+        match = (person or {}).get("list_type")
         payload = {
             "ts": ts,
             "camera_id": self.sid,
@@ -239,6 +240,13 @@ class CameraWorker(threading.Thread):
             "snapshot": crop_name,
             "frame_snapshot": frame_name,
             "list_match": match,
+            # who the vehicle belongs to, when the plate is on a list
+            "person": {
+                "name": (person or {}).get("name") or "",
+                "first_name": (person or {}).get("first_name") or "",
+                "family": (person or {}).get("family") or "",
+                "vehicle": (person or {}).get("vehicle") or "",
+            } if person else None,
             "plate_type": det.parsed.get("plate_type", "national"),
             "area": det.parsed.get("area"),
             "plate_color": det.parsed.get("plate_bg"),

@@ -57,7 +57,10 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS watchlist (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     plate TEXT NOT NULL,
-    name TEXT,
+    name TEXT,                                     -- full name, kept for compatibility
+    first_name TEXT,                               -- نام
+    family TEXT,                                   -- نام خانوادگی
+    vehicle TEXT,                                  -- نوع خودرو
     list_type TEXT NOT NULL DEFAULT 'whitelist',   -- whitelist | blacklist
     note TEXT,
     created_at TEXT NOT NULL,
@@ -119,6 +122,10 @@ MIGRATIONS = {
     "plate_color": "ALTER TABLE detections ADD COLUMN plate_color TEXT",
     # per-camera region of interest, normalised polygon as JSON
     "cam_region": "ALTER TABLE cameras ADD COLUMN region TEXT",
+    # people, not just plates: who the vehicle belongs to
+    "watch_first_name": "ALTER TABLE watchlist ADD COLUMN first_name TEXT",
+    "watch_family": "ALTER TABLE watchlist ADD COLUMN family TEXT",
+    "watch_vehicle": "ALTER TABLE watchlist ADD COLUMN vehicle TEXT",
 }
 
 
@@ -225,11 +232,36 @@ def list_watchlist() -> List[Dict[str, Any]]:
     return rows("SELECT * FROM watchlist ORDER BY list_type, plate")
 
 
-def add_watch(plate: str, name: str = "", list_type: str = "whitelist", note: str = "") -> int:
+def add_watch(
+    plate: str,
+    name: str = "",
+    list_type: str = "whitelist",
+    note: str = "",
+    first_name: str = "",
+    family: str = "",
+    vehicle: str = "",
+) -> int:
+    """Insert (or replace) one person on the white/black list.
+
+    ``name`` is derived from the parts when only first_name/family are given, so
+    older callers and the existing UI keep working.
+    """
+    full = (name or f"{first_name} {family}".strip()).strip()
     return execute(
-        "INSERT OR REPLACE INTO watchlist(plate,name,list_type,note,created_at) VALUES(?,?,?,?,?)",
-        (plate, name, list_type, note, now_iso()),
+        "INSERT OR REPLACE INTO watchlist(plate,name,first_name,family,vehicle,list_type,note,created_at)"
+        " VALUES(?,?,?,?,?,?,?,?)",
+        (plate, full, first_name, family, vehicle, list_type, note, now_iso()),
     )
+
+
+def watch_for(plate: str) -> Optional[Dict[str, Any]]:
+    """Full watchlist row for a plate (person details), or None."""
+    return one("SELECT * FROM watchlist WHERE plate=?", (plate,))
+
+
+def watch_map() -> Dict[str, Dict[str, Any]]:
+    """plate -> row, for annotating lists of detections in one query."""
+    return {r["plate"]: r for r in rows("SELECT * FROM watchlist")}
 
 
 def delete_watch(wid: int) -> None:

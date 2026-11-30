@@ -144,6 +144,19 @@ Verified with three cameras on the same video, 16 s each:
 So the ROI suppresses work rather than the frames: the empty-region camera kept processing frames and
 reported nothing, while the lane camera kept recording.
 
+## 8f. Round 12 — people, not plates
+
+| Piece | Detail |
+|---|---|
+| watchlist schema | `first_name`, `family`, `vehicle` columns (MIGRATIONS); `name` still written as the full name for compatibility |
+| add flow | one «+ افزودن فرد» button -> modal: نام، نام خانوادگی، پلاک (character picker), نوع خودرو (datalist), وضعیت مجاز/غیرمجاز، توضیح |
+| everywhere | `person` object attached to `/api/detections`, `/api/frames`, the detection detail and the WebSocket event; shown as a «شخص» column, a detail tag (`علی رضایی — سواری`) and a live-feed tag |
+
+Verified by driving the real page over CDP: clicked «افزودن فرد», the modal exposed exactly those six
+fields, filling 84 + د + 95343 and saving produced the row `۸۴د۹۵۳۴۳ | علی | رضایی | سواری`, the toast read
+«علی رضایی ثبت شد — اصفهان / شاهین‌شهر و میمه», and the report row plus the detail tag then showed the
+person. API payload confirmed: `person: {first_name: علی, family: رضایی, vehicle: سواری, list_type: whitelist}`.
+
 ## 9. Known limitations
 
 ## 8c. Round 9 — the hard frames (small, distant, fast)

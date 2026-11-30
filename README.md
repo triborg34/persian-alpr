@@ -407,6 +407,18 @@ is the main failure mode.
 
 ---
 
+## 8.6 People on the white / black list
+
+لیست سفید/سیاه is a list of **people**, not just plates. One «+ افزودن فرد» button opens a form with
+نام, نام خانوادگی, شماره پلاک (the same 2-digit + letter + rest picker as the report screen), نوع خودرو,
+وضعیت (مجاز / غیرمجاز) and an optional note.
+
+Wherever that plate appears the person is shown next to it: the «شخص» column in تاریخچه تردد, a tag on the
+plate detail page (`علی رضایی — سواری`), and the live feed events. The stored fields are `first_name`,
+`family`, `vehicle` on `watchlist`; `name` is still written as the full name so older rows and callers keep
+working. `GET /api/detections` and `/api/frames` attach a `person` object per row (only for listed plates),
+and camera workers put the same object on the WebSocket event.
+
 ## 9. Tests
 
 ```bash

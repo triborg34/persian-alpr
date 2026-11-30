@@ -136,6 +136,13 @@ export default function Live() {
                   {e.list_match === 'blacklist' && <span className="tag red">لیست سیاه</span>}
                   {e.list_match === 'whitelist' && <span className="tag green">لیست سفید</span>}
                   {!e.list_match && <span className="muted">—</span>}
+                  {e.person && (
+                    <span className={'tag ' + (e.list_match === 'blacklist' ? 'red' : 'green')}
+                          style={{ marginInlineStart: 6 }}>
+                      {[e.person.first_name, e.person.family].filter(Boolean).join(' ') || e.person.name}
+                      {e.person.vehicle ? ` · ${e.person.vehicle}` : ''}
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}

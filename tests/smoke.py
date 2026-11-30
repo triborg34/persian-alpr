@@ -425,6 +425,47 @@ def test_report_filters() -> None:
         _db.use_path(saved_path)
 
 
+def test_people() -> None:
+    print("watchlist people (name / family / vehicle / access)")
+    import tempfile
+
+    from backend import db as _db
+
+    saved_path = _db.DB_PATH
+    _db.use_path(tempfile.mktemp(suffix=".db"))
+    try:
+        _db.connect()
+        cols = [r[1] for r in _db.connect().execute("PRAGMA table_info(watchlist)")]
+        for col in ("first_name", "family", "vehicle"):
+            check(f"watchlist has {col}", col in cols, str(cols))
+
+        _db.add_watch("84د95343", list_type="whitelist", first_name="علی", family="رضایی",
+                      vehicle="سواری", note="پرسنل")
+        row = _db.watch_for("84د95343")
+        check("person stored by plate", row is not None)
+        check("first name kept", row["first_name"] == "علی", str(row["first_name"]))
+        check("family kept", row["family"] == "رضایی", str(row["family"]))
+        check("vehicle kept", row["vehicle"] == "سواری", str(row["vehicle"]))
+        check("access stored", row["list_type"] == "whitelist", str(row["list_type"]))
+        check("full name derived", row["name"] == "علی رضایی", str(row["name"]))
+        check("watch_map keyed by plate", "84د95343" in _db.watch_map())
+
+        from backend.main import _person_of
+
+        person = _person_of(row)
+        check("person payload has parts", person["first_name"] == "علی" and person["family"] == "رضایی")
+        check("person payload has vehicle", person["vehicle"] == "سواری")
+        check("person payload has access", person["list_type"] == "whitelist")
+        check("unknown plate has no person", _person_of(None) is None)
+
+        # a blacklisted plate must resolve the same way but flagged
+        _db.add_watch("52ه44713", list_type="blacklist", first_name="رضا", family="کریمی")
+        check("blacklist person resolved", _db.watch_for("52ه44713")["list_type"] == "blacklist")
+        check("blacklist counted by match_watch", _db.match_watch("52ه44713") == "blacklist")
+    finally:
+        _db.use_path(saved_path)
+
+
 def test_engine() -> None:
     print("engine")
     eng = ALPREngine(os.path.join(ROOT, "models"))
@@ -457,6 +498,7 @@ if __name__ == "__main__":
     test_rich_detection_columns()
     test_region()
     test_report_filters()
+    test_people()
     test_engine()
     print()
     if FAILS:

@@ -155,6 +155,9 @@ class CameraIn(BaseModel):
 class WatchIn(BaseModel):
     plate: str
     name: str = ""
+    first_name: str = ""
+    family: str = ""
+    vehicle: str = ""
     list_type: str = "whitelist"
     note: str = ""
 
@@ -540,6 +543,21 @@ def preview_frame(cid: int) -> Response:
 
 
 # ----------------------------------------------------------------- detections
+def _person_of(w: dict | None) -> dict | None:
+    """Who the plate belongs to, for the UI (only for listed plates)."""
+    if not w:
+        return None
+    return {
+        "id": w.get("id"),
+        "first_name": w.get("first_name") or "",
+        "family": w.get("family") or "",
+        "name": w.get("name") or f"{w.get('first_name') or ''} {w.get('family') or ''}".strip(),
+        "vehicle": w.get("vehicle") or "",
+        "list_type": w.get("list_type"),
+        "note": w.get("note") or "",
+    }
+
+
 @app.get("/api/detections")
 def detections(
     plate: str | None = None,
@@ -555,6 +573,9 @@ def detections(
     items = db.query_detections(
         plate, camera_id, province, list_match, date_from, date_to, min(limit, 500), offset, area
     )
+    people = db.watch_map()
+    for it in items:
+        it["person"] = _person_of(people.get(it.get("plate", "")))
     return {"count": len(items), "items": items}
 
 
@@ -644,7 +665,8 @@ def detection_detail(did: int) -> dict:
         h["crop_url"] = f"/api/snapshots/{h['snapshot']}" if h.get("snapshot") else None
         h["frame_url"] = f"/api/snapshots/{h['frame_snapshot']}" if h.get("frame_snapshot") else None
     row["cameras_seen"] = db.cameras_seen(row["plate"])
-    row["watch"] = db.one("SELECT * FROM watchlist WHERE plate=?", (row["plate"],))
+    row["watch"] = db.watch_for(row["plate"])
+    row["person"] = _person_of(row["watch"])
     return row
 
 
@@ -688,7 +710,9 @@ def frames(limit: int = 24, camera_id: int | None = None) -> dict:
     sql += " ORDER BY id DESC LIMIT ?"
     params.append(max(1, min(limit, 120)))
     items = db.rows(sql, params)
+    people = db.watch_map()
     for it in items:
+        it["person"] = _person_of(people.get(it.get("plate", "")))
         it["frame_url"] = f"/api/snapshots/{it['frame_snapshot']}"
         it["crop_url"] = f"/api/snapshots/{it['snapshot']}" if it.get("snapshot") else None
     return {"count": len(items), "items": items}
@@ -712,7 +736,17 @@ def post_watch(w: WatchIn) -> dict:
         raise HTTPException(400, "plate required")
     from engine.reader import canonical
 
-    wid = db.add_watch(canonical(w.plate) or w.plate.strip(), w.name, w.list_type, w.note)
+    if w.list_type not in ("whitelist", "blacklist"):
+        raise HTTPException(400, "list_type must be whitelist or blacklist")
+    wid = db.add_watch(
+        canonical(w.plate) or w.plate.strip(),
+        w.name,
+        w.list_type,
+        w.note,
+        first_name=w.first_name.strip(),
+        family=w.family.strip(),
+        vehicle=w.vehicle.strip(),
+    )
     return {"id": wid, "parsed": parsed}
 
 

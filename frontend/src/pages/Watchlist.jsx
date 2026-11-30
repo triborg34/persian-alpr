@@ -1,40 +1,55 @@
 import { useEffect, useState } from 'react'
 import { api, toFa } from '../api'
+import PlateSearchInput from '../components/PlateSearchInput.jsx'
+
+const BLANK = {
+  plate: '', first_name: '', family: '', vehicle: '', list_type: 'whitelist', note: '',
+}
+
+const VEHICLES = ['سواری', 'وانت', 'کامیون', 'کامیونت', 'اتوبوس', 'مینی‌بوس', 'موتورسیکلت', 'تاکسی', 'ون', 'سایر']
 
 export default function Watchlist() {
   const [items, setItems] = useState([])
-  const [form, setForm] = useState({ plate: '', name: '', list_type: 'whitelist', note: '' })
+  const [letters, setLetters] = useState([])
+  const [form, setForm] = useState(null)   // null = modal closed
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
 
   const load = () => api.watchlist().then(setItems).catch(() => {})
   useEffect(() => {
     load()
+    api.plateData().then((d) => setLetters(d.letters || [])).catch(() => {})
   }, [])
 
-  const add = async () => {
+  const open = () => { setForm({ ...BLANK }); setErr(''); setMsg('') }
+  const close = () => setForm(null)
+
+  const save = async () => {
     setErr('')
-    setMsg('')
-    if (!form.plate.trim()) {
-      setErr('شماره پلاک را وارد کنید')
+    if (!form.plate.trim()) { setErr('شماره پلاک الزامی است'); return }
+    if (!form.first_name.trim() && !form.family.trim()) {
+      setErr('نام یا نام خانوادگی را وارد کنید')
       return
     }
+    setBusy(true)
     try {
       const r = await api.addWatch(form)
       setMsg(
-        r.parsed?.province
-          ? `ثبت شد — استان ${r.parsed.province} · کاربری ${r.parsed.usage}`
-          : 'پلاک ثبت شد',
+        `«${form.first_name} ${form.family}» ثبت شد` +
+        (r.parsed?.province ? ` — ${r.parsed.province}${r.parsed.area ? ' / ' + r.parsed.area : ''}` : ''),
       )
-      setForm({ plate: '', name: '', list_type: form.list_type, note: '' })
+      setForm(null)
       load()
     } catch (e) {
       setErr(e.message)
+    } finally {
+      setBusy(false)
     }
   }
 
   const del = async (id) => {
-    if (!confirm('این پلاک از لیست حذف شود؟')) return
+    if (!confirm('این فرد از لیست حذف شود؟')) return
     await api.deleteWatch(id)
     load()
   }
@@ -42,20 +57,24 @@ export default function Watchlist() {
   const black = items.filter((i) => i.list_type === 'blacklist')
   const white = items.filter((i) => i.list_type === 'whitelist')
 
-  const Table = ({ rows, tone }) =>
+  const Table = ({ rows }) =>
     rows.length === 0 ? (
       <div className="empty">خالی است</div>
     ) : (
       <div className="table-wrap">
         <table>
           <thead>
-            <tr><th>پلاک</th><th>عنوان</th><th>توضیح</th><th></th></tr>
+            <tr>
+              <th>پلاک</th><th>نام</th><th>نام خانوادگی</th><th>خودرو</th><th>توضیح</th><th></th>
+            </tr>
           </thead>
           <tbody>
             {rows.map((w) => (
               <tr key={w.id}>
                 <td><span className="plate-chip">{toFa(w.plate)}</span></td>
-                <td>{w.name || <span className="muted">—</span>}</td>
+                <td>{w.first_name || <span className="muted">—</span>}</td>
+                <td>{w.family || <span className="muted">—</span>}</td>
+                <td className="muted">{w.vehicle || '—'}</td>
                 <td className="muted">{w.note || '—'}</td>
                 <td>
                   <button className="btn sm danger" onClick={() => del(w.id)}>حذف</button>
@@ -69,56 +88,101 @@ export default function Watchlist() {
 
   return (
     <>
-      <div className="card" style={{ marginBottom: 16 }}>
-        <div className="section-title" style={{ marginBottom: 12 }}>افزودن پلاک به لیست</div>
-        {err && <div className="err">{err}</div>}
-        {msg && <div className="pill" style={{ marginBottom: 10, color: 'var(--green)' }}>{msg}</div>}
+      <div className="spread" style={{ marginBottom: 14 }}>
         <div className="row">
-          <div className="field" style={{ minWidth: 190 }}>
-            <label>شماره پلاک (بدون فاصله)</label>
-            <input className="input" placeholder="55د63213" value={form.plate} onChange={(e) => setForm({ ...form, plate: e.target.value })} />
-          </div>
-          <div className="field" style={{ minWidth: 160 }}>
-            <label>عنوان / مالک</label>
-            <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="مثلاً خودروی مدیریت" />
-          </div>
-          <div className="field" style={{ minWidth: 130 }}>
-            <label>نوع لیست</label>
-            <select className="input" value={form.list_type} onChange={(e) => setForm({ ...form, list_type: e.target.value })}>
-              <option value="whitelist">لیست سفید</option>
-              <option value="blacklist">لیست سیاه</option>
-            </select>
-          </div>
-          <div className="field" style={{ minWidth: 180, flex: 1 }}>
-            <label>توضیح</label>
-            <input className="input" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
-          </div>
-          <button className="btn primary" onClick={add}>افزودن</button>
+          <span className="pill">{toFa(white.length)} مجاز</span>
+          <span className="pill">{toFa(black.length)} غیرمجاز</span>
         </div>
-        <div className="hint">
-          فرمت پلاک: دو رقم + حرف + سه رقم + دو رقم کد استان.
-          <div style={{ marginTop: 6 }}>
-            نمونه: <code dir="ltr">55د63213</code> &nbsp;یا&nbsp; <code dir="ltr">55 د 632 13</code>
-          </div>
-        </div>
+        <button className="btn primary" onClick={open}>+ افزودن فرد</button>
       </div>
+
+      {msg && <div className="pill" style={{ marginBottom: 12, color: 'var(--green)' }}>{msg}</div>}
 
       <div className="grid cards-2">
         <div className="card">
           <div className="spread" style={{ marginBottom: 10 }}>
-            <div className="section-title">لیست سیاه (هشدار)</div>
-            <span className="tag red">{toFa(black.length)} پلاک</span>
+            <div className="section-title">لیست سفید (مجاز)</div>
+            <span className="tag green">{toFa(white.length)} نفر</span>
           </div>
-          <Table rows={black} tone="red" />
+          <Table rows={white} />
         </div>
         <div className="card">
           <div className="spread" style={{ marginBottom: 10 }}>
-            <div className="section-title">لیست سفید (مجاز)</div>
-            <span className="tag green">{toFa(white.length)} پلاک</span>
+            <div className="section-title">لیست سیاه (غیرمجاز)</div>
+            <span className="tag red">{toFa(black.length)} نفر</span>
           </div>
-          <Table rows={white} tone="green" />
+          <Table rows={black} />
         </div>
       </div>
+
+      {form && (
+        <div className="modal-bg" onClick={close}>
+          <div className="card modal" onClick={(e) => e.stopPropagation()}>
+            <div className="spread" style={{ marginBottom: 14 }}>
+              <div className="section-title">افزودن فرد به لیست</div>
+              <button className="btn sm" onClick={close}>بستن</button>
+            </div>
+            {err && <div className="err">{err}</div>}
+
+            <div className="grid" style={{ gap: 12 }}>
+              <div className="row">
+                <div className="field" style={{ flex: 1 }}>
+                  <label>نام</label>
+                  <input className="input" value={form.first_name}
+                         onChange={(e) => setForm({ ...form, first_name: e.target.value })}
+                         placeholder="مثلاً علی" />
+                </div>
+                <div className="field" style={{ flex: 1 }}>
+                  <label>نام خانوادگی</label>
+                  <input className="input" value={form.family}
+                         onChange={(e) => setForm({ ...form, family: e.target.value })}
+                         placeholder="مثلاً رضایی" />
+                </div>
+              </div>
+
+              <div className="field">
+                <label>شماره پلاک</label>
+                <PlateSearchInput value={form.plate} letters={letters}
+                                  onChange={(v) => setForm({ ...form, plate: v })} />
+              </div>
+
+              <div className="row">
+                <div className="field" style={{ flex: 1 }}>
+                  <label>نوع خودرو</label>
+                  <input className="input" list="vehicle-types" value={form.vehicle}
+                         onChange={(e) => setForm({ ...form, vehicle: e.target.value })}
+                         placeholder="سواری، وانت، کامیون…" />
+                  <datalist id="vehicle-types">
+                    {VEHICLES.map((v) => <option key={v} value={v} />)}
+                  </datalist>
+                </div>
+                <div className="field" style={{ flex: 1 }}>
+                  <label>وضعیت</label>
+                  <select className="input" value={form.list_type}
+                          onChange={(e) => setForm({ ...form, list_type: e.target.value })}>
+                    <option value="whitelist">مجاز (لیست سفید)</option>
+                    <option value="blacklist">غیرمجاز (لیست سیاه)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="field">
+                <label>توضیح (اختیاری)</label>
+                <input className="input" value={form.note}
+                       onChange={(e) => setForm({ ...form, note: e.target.value })}
+                       placeholder="مثلاً پرسنل شیفت شب" />
+              </div>
+            </div>
+
+            <div className="right" style={{ marginTop: 16 }}>
+              <button className="btn" onClick={close}>انصراف</button>
+              <button className="btn primary" disabled={busy} onClick={save}>
+                {busy ? 'در حال ذخیره…' : 'ذخیره'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   )
 }

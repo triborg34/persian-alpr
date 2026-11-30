@@ -113,6 +113,7 @@ export default function Detections() {
             <tr>
               <th>تصویر</th>
               <th>پلاک</th>
+              <th>شخص</th>
               <th>استان</th>
               <th>شهرستان</th>
               <th>کاربری</th>
@@ -135,6 +136,18 @@ export default function Detections() {
                   )}
                 </td>
                 <td><PlateChip d={d} /></td>
+                <td>
+                  {d.person ? (
+                    <span title={d.person.vehicle || d.person.note || ''}>
+                      <span className={'tag ' + (d.person.list_type === 'blacklist' ? 'red' : 'green')}>
+                        {[d.person.first_name, d.person.family].filter(Boolean).join(' ') || d.person.name}
+                      </span>
+                      {d.person.vehicle && <span className="muted" style={{ fontSize: 11.5, marginInlineStart: 4 }}>{d.person.vehicle}</span>}
+                    </span>
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
+                </td>
                 <td><span className="tag tl">{d.province || '—'}</span></td>
                 <td className="muted">{d.area || '—'}</td>
                 <td><span className="tag">{d.usage || '—'}</span></td>

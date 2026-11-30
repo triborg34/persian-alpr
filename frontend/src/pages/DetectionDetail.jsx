@@ -76,7 +76,12 @@ export default function DetectionDetail() {
             {p.plate_type === 'freezone' && <span className="tag amber">پلاک منطقه آزاد</span>}
             {d.vehicle && <span className="tag tl">{d.vehicle}</span>}
             {Number(d.votes) > 1 && <span className="tag green">{toFa(d.votes)} رأی</span>}
-            {d.watch?.name && <span className="tag amber">{d.watch.name}</span>}
+            {d.person && (
+              <span className={'tag ' + (d.person.list_type === 'blacklist' ? 'red' : 'green')}>
+                {[d.person.first_name, d.person.family].filter(Boolean).join(' ') || d.person.name}
+                {d.person.vehicle ? ` — ${d.person.vehicle}` : ''}
+              </span>
+            )}
           </div>
         </div>
         <div
