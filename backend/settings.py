@@ -10,7 +10,14 @@ from typing import Any, Dict
 
 from backend import db
 from engine.free_zones import ZONE_CHOICES, zone_label
-from engine.model_registry import DEFAULT_MODEL as DEFAULT_OCR_MODEL, catalog as ocr_catalog, model_ids as ocr_model_ids
+from engine.model_registry import (
+    DEFAULT_DETECTOR as DEFAULT_DET_MODEL,
+    DEFAULT_MODEL as DEFAULT_OCR_MODEL,
+    catalog as ocr_catalog,
+    detector_catalog,
+    detector_ids,
+    model_ids as ocr_model_ids,
+)
 
 # key -> (default, min, max, label, group)
 SPEC: Dict[str, Dict[str, Any]] = {
@@ -44,6 +51,12 @@ SPEC: Dict[str, Dict[str, Any]] = {
         "label": "مدل خواندن حروف (OCR)", "group": "detection",
         "help": "بین مدل‌های موجود سوییچ کنید. Platrix سبک و بدون PyTorch است؛ Hezar پلاک دقت "
                 "هم‌سطح دارد و در بعضی پلاک‌های سخت بهتر عمل می‌کند (نیازمند torch).",
+    },
+    "det_model": {
+        "default": DEFAULT_DET_MODEL, "type": "enum", "options": detector_ids(),
+        "label": "مدل تشخیص محل پلاک", "group": "detection",
+        "help": "کادر پلاک را کدام مدل پیدا کند. Platrix YOLOv8 مدل پشتیبان هم دارد؛ "
+                "YOLO11n روی پلاک‌های کوچک دقیق‌تر است و مدل پشتیبان ندارد.",
     },
     "service_zone": {
         "default": "national", "type": "enum", "options": ZONE_CHOICES,
@@ -131,6 +144,7 @@ class SettingsStore:
                 k: {kk: vv for kk, vv in v.items() if kk != "default"} for k, v in SPEC.items()
             },
             "ocr_models": ocr_catalog(),
+            "det_models": detector_catalog(),
             "zones": {
                 "choices": ZONE_CHOICES,
                 "labels": {z: zone_label(z) for z in ZONE_CHOICES},

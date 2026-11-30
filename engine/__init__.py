@@ -1,6 +1,13 @@
 from .ort_providers import active_providers, make_session
 from .pipeline import ALPREngine, PlateDetection, annotate
-from .model_registry import DEFAULT_MODEL as DEFAULT_OCR_MODEL, catalog as ocr_catalog, model_ids as ocr_model_ids
+from .model_registry import (
+    DEFAULT_DETECTOR as DEFAULT_DET_MODEL,
+    DEFAULT_MODEL as DEFAULT_OCR_MODEL,
+    catalog as ocr_catalog,
+    detector_catalog,
+    detector_ids,
+    model_ids as ocr_model_ids,
+)
 from .free_zones import FREE_ZONES, ZONE_CHOICES, zone_for_code, zone_label
 from .safe_io import ascii_slug, imwrite_safe, resolve_snapshot, safe_filename
 from .reader import parse_plate, pretty, normalise_plate
@@ -27,6 +34,9 @@ __all__ = [
     "zone_for_code",
     "zone_label",
     "DEFAULT_OCR_MODEL",
+    "DEFAULT_DET_MODEL",
     "ocr_catalog",
     "ocr_model_ids",
+    "detector_catalog",
+    "detector_ids",
 ]

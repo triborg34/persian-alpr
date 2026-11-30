@@ -41,14 +41,13 @@ class ALPREngine:
         ocr_conf: float = 0.45,
         threads: int = 0,
         ocr_model: str = model_registry.DEFAULT_MODEL,
+        det_model: str = model_registry.DEFAULT_DETECTOR,
     ):
-        self.detector = PlateDetector(
-            f"{model_dir}/plate_yolo.onnx",
-            fallback_path=f"{model_dir}/plate_yolo_fallback.onnx",
-            threads=threads,
-        )
         self.model_dir = model_dir
         self.threads = threads
+        self.det_model = det_model if model_registry.detector_available(det_model)[0] else model_registry.DEFAULT_DETECTOR
+        primary, fallback = model_registry.detector_paths(self.det_model)
+        self.detector = PlateDetector(primary, fallback_path=fallback, threads=threads)
         self.ocr_model = ocr_model if model_registry.preload(ocr_model, model_dir, threads) else model_registry.DEFAULT_MODEL
         self.reader = model_registry.build(self.ocr_model, model_dir, threads)
         self._reader_lock = __import__("threading").Lock()
@@ -57,6 +56,25 @@ class ALPREngine:
         self._warmup()
 
     # ----------------------------------------------------------- model switch
+    def set_det_model(self, model_id: str) -> bool:
+        """Switch the plate detector live; keeps the working one on failure."""
+        if not model_id or model_id == self.det_model:
+            return True
+        ok, why = model_registry.detector_available(model_id)
+        if not ok:
+            print(f"[alpr] keeping detector {self.det_model}: {why}")
+            return False
+        try:
+            primary, fallback = model_registry.detector_paths(model_id)
+            detector = PlateDetector(primary, fallback_path=fallback, threads=self.threads)
+            detector.detect(np.zeros((480, 640, 3), dtype=np.uint8), self.det_conf)
+        except Exception as exc:
+            print(f"[alpr] keeping detector {self.det_model}: {exc}")
+            return False
+        self.detector = detector
+        self.det_model = model_id
+        return True
+
     def set_ocr_model(self, model_id: str) -> bool:
         """Switch the OCR model live; keeps the working one on failure."""
         if not model_id or model_id == self.ocr_model:
@@ -89,8 +107,10 @@ class ALPREngine:
         info = active_providers()
         info["detector"] = self.detector.providers
         info["reader"] = self.reader.providers
+        info["det_model"] = self.det_model
         info["ocr_model"] = self.ocr_model
         return info
+
 
     def process_frame(
         self,
@@ -102,6 +122,7 @@ class ALPREngine:
         use_fallback: bool = True,
         freezone: str | None = None,
         ocr_model: str | None = None,
+        det_model: str | None = None,
     ) -> tuple[List[PlateDetection], float]:
         """Read every plate in one frame.
 
@@ -110,16 +131,32 @@ class ALPREngine:
         """
         if ocr_model and ocr_model != self.ocr_model:
             self.set_ocr_model(ocr_model)
+        if det_model and det_model != self.det_model:
+            self.set_det_model(det_model)
         det_conf = self.det_conf if det_conf is None else float(det_conf)
         ocr_conf = self.ocr_conf if ocr_conf is None else float(ocr_conf)
         t0 = time.perf_counter()
         out: List[PlateDetection] = []
         boxes = self.detector.detect(frame, det_conf, use_fallback, min_plate_px)[:max_plates]
-        for box in boxes:
+        # Character-detector readers need the full frame (not the crop) and can
+        # read every plate of the frame in one pass.
+        ready = None
+        read_many = getattr(self.reader, "read_many", None)
+        if read_many is not None and boxes:
+            try:
+                ready = list(read_many(frame, boxes, ocr_conf))
+            except Exception as exc:
+                print(f"[alpr] frame reader failed, falling back to crops: {exc}")
+                ready = None
+        for idx, box in enumerate(boxes):
             crop = box.crop(frame)
             if crop.size == 0:
                 continue
-            rd = self.reader.read_best(crop, ocr_conf)
+            rd = ready[idx] if ready is not None and idx < len(ready) else None
+            if rd is None or not rd.text or rd.confidence < ocr_conf:
+                alt = self.reader.read_best(crop, ocr_conf)
+                if rd is None or not rd.text or alt.confidence > rd.confidence:
+                    rd = alt
             if not rd.text or rd.confidence < ocr_conf:
                 continue
             parsed = decode_full(parse_plate(rd.text, freezone), freezone)

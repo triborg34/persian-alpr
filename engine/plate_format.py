@@ -92,6 +92,37 @@ def usage_of(letter: str) -> str:
     return USAGE_LETTER.get(letter or "", "نامشخص")
 
 
+def rich_of(region: str, letter: str) -> dict:
+    """Province / sub-region / plate type from models/plate_data.json.
+
+    Returns an empty dict when the data file is unavailable, so callers can fall
+    back to the static tables without branching on every field.
+    """
+    try:
+        from .province_data import data
+
+        d = data()
+        if not d.ok:
+            return {}
+        hit = d.lookup(region, letter)
+        t = d.type_of(letter)
+        out: dict = {}
+        if hit:
+            out["province"] = hit["province"]
+            out["area"] = hit["area"]
+            if hit["letters"]:
+                out["region_letters"] = "".join(hit["letters"])
+                out["region_letter_ok"] = bool(letter) and letter in hit["letters"]
+        if t:
+            out["usage"] = t["label"]
+            out["plate_type_id"] = t["id"]
+            out["plate_bg"] = t["bg"]
+            out["plate_fg"] = t["color"]
+        return out
+    except Exception:  # pragma: no cover - data file is optional
+        return {}
+
+
 def decode_full(parsed: dict, freezone: str | None = None) -> dict:
     """Attach province + usage to a parsed plate (zone-aware)."""
     from .free_zones import zone_for_code, zone_usage
@@ -120,4 +151,17 @@ def decode_full(parsed: dict, freezone: str | None = None) -> dict:
     parsed["province"] = province_of(parsed.get("region", ""))
     parsed["usage"] = usage_of(parsed.get("letter", ""))
     parsed["plate_type"] = parsed.get("plate_type", "national")
+    # models/plate_data.json (when present) resolves sub-region and plate type
+    # far more precisely than the static tables above.
+    rich = rich_of(parsed.get("region", ""), parsed.get("letter", ""))
+    if rich:
+        if rich.get("province") and parsed.get("province") in ("", "نامشخص"):
+            parsed["province"] = rich["province"]
+        parsed.setdefault("area", rich.get("area", ""))
+        parsed["area"] = rich.get("area", parsed.get("area", ""))
+        if rich.get("usage"):
+            parsed["usage"] = rich["usage"]
+        for k in ("plate_type_id", "plate_bg", "plate_fg", "region_letters", "region_letter_ok"):
+            if k in rich:
+                parsed[k] = rich[k]
     return parsed

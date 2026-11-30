@@ -24,6 +24,7 @@ No cloud calls at runtime; runs air-gapped.
 | 5 | Fix + detail page | snapshot 404 root-caused and fixed, full-frame capture, `/detection/:id`, compact plate format |
 | 6 | Ops features | TensorRT/CUDA path, settings page (thresholds), system panel, gallery, Arvand zone |
 | 7 | Models + offline | Hezar CRNN switching, `ی` bug fix, canonical digits, offline fetcher + local-first loading |
+| 8 | User-supplied models | `chars_best_v26` character reader (class map reverse-engineered + verified), second selectable plate detector, `plate_data.json` province/sub-region/plate-type data |
 
 ## 3. Architecture
 
@@ -46,6 +47,8 @@ CRNN+CTC reader → layout/zone decode → SQLite + snapshot + WebSocket → das
 | OCR default | `Dibachain/Platrix` `ocr_crnn.onnx` | onnxruntime | **10/10** valid, ~55 ms/img |
 | OCR alt | `hezarai/crnn-fa-license-plate-recognition-v2` | torch+hezar | **10/10** valid, ~85 ms/img |
 | OCR alt | `hezarai/crnn-base-fa-v2` | torch+hezar | 0/10 on plates (kept as experiment) |
+| OCR alt | `chars_best_v26.onnx` (character detector) | onnxruntime | **9/10** valid, ~340 ms/frame |
+| plate detector alt | `plate_det_model.onnx` (YOLO11n) | onnxruntime | tighter boxes on small plates |
 
 Reference set: 10 real gate frames (`samples/img-test/`), "valid" = decodes to a legal Iranian layout,
 verified against vision-checked ground truth. Switching is live via Settings; local-first loading makes
@@ -100,6 +103,21 @@ watchlist, WebSocket.
 
 Weights (107 MB) and runtime data (86 MB) stay out of git: `.gitignore` covers `models/*.onnx`,
 `models/hezar/`, `data/alpr.db*`, `data/snapshots/`.
+
+## 8b. Round 8 — user-supplied models (character detector + second detector)
+
+Two foreign ONNX models were dropped into `models/` and made first-class, selectable at runtime.
+
+| Item | Detail |
+|---|---|
+| `chars_best_v26.onnx` | character **detector** (300 queries × `x1,y1,x2,y2,score,class`), 39 classes; class map recovered by aligning its output against Platrix ground truth on the 10 reference frames, then completed by the owner's `names` table |
+| class map evidence | digits 0-9 verified by exact 8/8 position alignment on 5 frames; letters `د=18`, `س=20`, `ص=22`, `ق=27`, `ه=32`, `ی=38` pinned the same way |
+| preprocessing | stretched square (letterbox shifts every character ~80 px), BGR channels (RGB loses the middle letter), 960 px input (4/10 at 640, 8/10 at 960-1024, 2/10 at 1280) |
+| `plate_det_model.onnx` | Ultralytics YOLO11n, 1 class, same `(1,5,N)` contract as `plate_yolo.onnx` → registered as detector `yolo11_plate` |
+| `plate_data.json` | 31 provinces, 90 region codes, per-code letter lists, 12 plate types with badge colours → `engine/province_data.py`; `decode_full()` now attaches `area`, `plate_type_id`, `plate_bg`, `plate_fg` |
+| switching | new setting `det_model` next to `ocr_model`; `set_det_model()` swaps the detector live; `/api/models` returns both catalogs |
+| accuracy | Platrix 10/10 · `chars_v26` 9/10 (only the 160 px plate, ~12 px glyphs) · both detectors 9/10 on that same hard frame |
+| tests | +14 assertions (catalogs, class list, plate-data lookups); 62 total, green |
 
 ## 9. Known limitations
 

@@ -20,12 +20,28 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 HEZAR_DIR = os.path.join(ROOT, "models", "hezar")
 
 
+def _models_dir() -> str:
+    return os.environ.get("ALPR_MODELS", os.path.join(ROOT, "models"))
+
+
 def offline_mode() -> bool:
     """ALPR_OFFLINE=1 (or HF_HUB_OFFLINE=1) forbids any network access."""
     return any(
         os.environ.get(k, "").strip().lower() in ("1", "true", "yes")
         for k in ("ALPR_OFFLINE", "HF_HUB_OFFLINE")
     )
+
+
+def packed(model_id: str) -> Optional[str]:
+    """Path of a model file shipped in ``models/`` (the user-supplied ONNX ones)."""
+    m = _BY_ID.get(model_id) or {}
+    fname = m.get("file")
+    if not fname:
+        return None
+    p = os.path.join(os.path.abspath(_models_dir()), fname)
+    if os.path.exists(p) and os.path.getsize(p) > 1024:
+        return p
+    return None
 
 
 def local_path(model_id: str) -> Optional[str]:
@@ -49,6 +65,18 @@ CATALOG: List[Dict[str, Any]] = [
         "speed_ms": "30-60",
         "note": "سبک، بدون PyTorch. آموزش‌دیده روی فریم‌های واقعی گیت/جاده.",
         "recommended": True,
+    },
+    {
+        "id": "chars_v26",
+        "label": "CharsV26 — آشکارساز کاراکتر ONNX (پلاک + حروف)",
+        "kind": "chars",
+        "runtime": "onnxruntime",
+        "repo": "chars_best_v26.onnx (محلی)",
+        "file": "chars_best_v26.onnx",
+        "size_mb": 38,
+        "speed_ms": "40-90",
+        "note": "کاراکتر به کاراکتر روی قاب کامل تشخیص می‌دهد؛ روی پلاک‌های بزرگ و واضح دقیق‌تر از CRNN است.",
+        "recommended": False,
     },
     {
         "id": "hezar_plate",
@@ -76,6 +104,35 @@ CATALOG: List[Dict[str, Any]] = [
 
 _BY_ID = {m["id"]: m for m in CATALOG}
 DEFAULT_MODEL = "platrix"
+
+# Plate detector (box finder) models, selectable in the same Settings page.
+DETECTOR_CATALOG: List[Dict[str, Any]] = [
+    {
+        "id": "platrix_yolo8",
+        "label": "Platrix YOLOv8 — ONNX (پیش‌فرض)",
+        "kind": "onnx",
+        "runtime": "onnxruntime",
+        "repo": "Dibachain/Platrix",
+        "file": "plate_yolo.onnx",
+        "fallback_file": "plate_yolo_fallback.onnx",
+        "size_mb": 13,
+        "note": "سبک؛ در کنارش مدل پشتیبان برای شب/کامیون هست.",
+        "recommended": True,
+    },
+    {
+        "id": "yolo11_plate",
+        "label": "YOLO11n — پلاک (plate_det_model)",
+        "kind": "onnx",
+        "runtime": "onnxruntime",
+        "repo": "plate_det_model.onnx (محلی)",
+        "file": "plate_det_model.onnx",
+        "size_mb": 11,
+        "note": "YOLO11n تک‌کلاسه؛ جعبه‌های دقیق‌تر روی پلاک‌های کوچک. مدل پشتیبان ندارد.",
+        "recommended": False,
+    },
+]
+_DET_BY_ID = {m["id"]: m for m in DETECTOR_CATALOG}
+DEFAULT_DETECTOR = "platrix_yolo8"
 _CACHE: Dict[str, Any] = {}
 _LOCK = threading.Lock()
 
@@ -95,6 +152,13 @@ def available(model_id: str) -> tuple[bool, str]:
         return False, "مدل ناشناخته"
     if m["kind"] == "onnx":
         return True, ""
+    if m["kind"] == "chars":
+        if not packed(model_id):
+            return False, f"فایل {m.get('file')} در models/ نیست"
+        labels = os.path.join(os.path.dirname(packed(model_id) or ""), "chars_v26.labels.json")
+        if not os.path.exists(labels):
+            return False, "chars_v26.labels.json در models/ نیست"
+        return True, ""
 
     from .hezar_reader import hezar_available
 
@@ -109,9 +173,49 @@ def available(model_id: str) -> tuple[bool, str]:
 
 def source_of(model_id: str) -> str:
     m = _BY_ID.get(model_id) or {}
+    if m.get("kind") == "chars":
+        return "local" if packed(model_id) else "missing"
     if m.get("kind") != "hezar":
         return "bundled"
     return "local" if local_path(model_id) else "hub"
+
+
+def detector_ids() -> List[str]:
+    return [m["id"] for m in DETECTOR_CATALOG]
+
+
+def detector_spec(model_id: str) -> Optional[Dict[str, Any]]:
+    return _DET_BY_ID.get(model_id)
+
+
+def detector_available(model_id: str) -> tuple[bool, str]:
+    m = _DET_BY_ID.get(model_id)
+    if not m:
+        return False, "مدل تشخیص ناشناخته"
+    p = os.path.join(os.path.abspath(_models_dir()), m["file"])
+    if not os.path.exists(p):
+        return False, f"فایل {m['file']} در models/ نیست"
+    return True, ""
+
+
+def detector_catalog() -> List[Dict[str, Any]]:
+    out = []
+    for m in DETECTOR_CATALOG:
+        ok, why = detector_available(m["id"])
+        out.append({**m, "available": ok, "reason": why})
+    return out
+
+
+def detector_paths(model_id: str) -> tuple[str, Optional[str]]:
+    """(primary, fallback) ONNX paths for a detector id; falls back to the default."""
+    m = _DET_BY_ID.get(model_id) or _DET_BY_ID[DEFAULT_DETECTOR]
+    root = os.path.abspath(_models_dir())
+    primary = os.path.join(root, m["file"])
+    fb_name = m.get("fallback_file")
+    fb = os.path.join(root, fb_name) if fb_name else None
+    if fb and not os.path.exists(fb):
+        fb = None
+    return primary, fb
 
 
 def catalog() -> List[Dict[str, Any]]:
@@ -142,6 +246,14 @@ def build(model_id: str, model_dir: str, threads: int = 0):
             from .reader import PlateReader
 
             reader = PlateReader(f"{model_dir}/ocr_crnn.onnx", f"{model_dir}/ocr_crnn.labels.json", threads)
+        elif m["kind"] == "chars":
+            from .chars_reader import CharsPlateReader
+
+            path = packed(model_id)
+            if not path:
+                raise FileNotFoundError(f"{m.get('file')} is missing from {model_dir}")
+            labels = os.path.join(os.path.dirname(path), "chars_v26.labels.json")
+            reader = CharsPlateReader(path, labels, threads)
         else:
             from .hezar_reader import HezarPlateReader
 

@@ -31,7 +31,7 @@ def records(dets, source, ms):
             "source": source,
             "plate": d.plate,
             "display": d.display,
-            **{k: d.parsed.get(k) for k in ("part1", "letter", "part2", "region", "province", "usage", "valid")},
+            **{k: d.parsed.get(k) for k in ("part1", "letter", "part2", "region", "province", "area", "usage", "valid")},
             "det_conf": d.det_conf,
             "ocr_conf": d.ocr_conf,
             "bbox": list(d.bbox),
@@ -60,12 +60,20 @@ def main() -> int:
     ap.add_argument("--ocr-conf", type=float, default=float(os.environ.get("ALPR_OCR_CONF", 0.45)))
     ap.add_argument("--stride", type=int, default=5, help="process every Nth video frame")
     ap.add_argument("--seconds", type=float, default=20.0, help="max seconds for stream mode")
+    ap.add_argument("--ocr-model", default=os.environ.get("ALPR_OCR_MODEL", ""), help="reader id (see /api/models): platrix, chars_v26, hezar_plate")
+    ap.add_argument("--det-model", default=os.environ.get("ALPR_DET_MODEL", ""), help="plate detector id: platrix_yolo8, yolo11_plate")
     ap.add_argument("--json", help="write JSON results here")
     ap.add_argument("--csv", help="write CSV results here")
     ap.add_argument("--save-annotated", help="folder for annotated output")
     args = ap.parse_args()
 
     engine = ALPREngine(MODELS, det_conf=args.conf, ocr_conf=args.ocr_conf)
+    if args.ocr_model:
+        if not engine.set_ocr_model(args.ocr_model):
+            print(f"ocr model {args.ocr_model} is not loadable, keeping {engine.ocr_model}")
+    if args.det_model:
+        if not engine.set_det_model(args.det_model):
+            print(f"detector {args.det_model} is not loadable, keeping {engine.det_model}")
     out_dir = args.save_annotated
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)

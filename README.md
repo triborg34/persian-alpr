@@ -191,6 +191,7 @@ it live (no restart, running cameras keep going). `GET /api/models` lists the ca
 | id | model | runtime | measured | notes |
 | --- | --- | --- | --- | --- |
 | `platrix` | Dibachain/Platrix CRNN (ONNX) | onnxruntime | **10/10** valid, ~55 ms/img | default, no PyTorch |
+| `chars_v26` | `models/chars_best_v26.onnx` (character detector) | onnxruntime | **9/10** valid, ~340 ms/frame | reads characters, not a crop — see §5.1 |
 | `hezar_plate` | `hezarai/crnn-fa-license-plate-recognition-v2` | torch + hezar | **10/10** valid, ~85 ms/img | needs ~1 GB of wheels |
 | `hezar_base` | `hezarai/crnn-base-fa-v2` | torch + hezar | 0/10 on plates | general printed text, experiments only |
 
@@ -198,6 +199,43 @@ Measured on the ten reference frames in `samples/img-test/` (valid = the string 
 Iranian layout). Install the optional models with `pip install -r requirements-hezar.txt` (or build the
 image with `--build-arg WITH_HEZAR=1`); without them the options simply show as *unavailable* and the
 engine keeps the ONNX reader.
+
+### 5.1 Character-detector models (`chars_v26`)
+
+`models/chars_best_v26.onnx` finds the **characters** of a plate (300 queries: `x1,y1,x2,y2,score,class`)
+instead of reading a crop, and the class list lives next to it in `models/chars_v26.labels.json`
+(39 entries: `0-9`, `D`, `S`, `الف` … `ی`; index 32 is `ه` written with a ZWNJ).
+
+Three properties of this model are not obvious and are covered by tests:
+
+* it needs **frame context**, not a tighter crop — on a tight crop it reads nothing;
+* it wants a **stretched** square input (letterboxing puts every character ~80 px off);
+* it works at **960** px (4/10 at 640, 8/10 at 960–1024, 2/10 at 1280), so the reader uses 960 with a
+  1024 retry, and one pass is shared by every plate on the frame (`read_many`).
+
+Accuracy trade-off on the reference set: Platrix is still 10/10 at ~55 ms, `chars_v26` is 9/10 at
+~340 ms and misses only the smallest plate (160 px wide, ~12 px glyphs). Keep it as an alternative, not
+the default.
+
+### 5.2 Plate detectors — also switchable
+
+`تنظیمات → مدل تشخیص محل پلاک` picks how plate **boxes** are found:
+
+| id | model | notes |
+| --- | --- | --- |
+| `platrix_yolo8` | `models/plate_yolo.onnx` + `plate_yolo_fallback.onnx` | default, keeps the night/truck fallback |
+| `yolo11_plate` | `models/plate_det_model.onnx` (Ultralytics YOLO11n, 1 class) | tighter boxes on small plates, no fallback |
+
+`GET /api/models` returns both catalogs (`items`, `detectors`) and the active ids; a missing file shows
+the entry as *unavailable* in Settings instead of breaking the running engine.
+
+### 5.3 Reference data — `models/plate_data.json`
+
+When present, province, sub-region (e.g. «شاهین‌شهر و میمه») and the plate type with its badge colours
+come from this file (31 provinces, 90 region codes, letter lists per code). `engine/province_data.py`
+indexes it once and `decode_full()` attaches `area`, `plate_type_id`, `plate_bg`, `plate_fg` to every
+detection; the API returns `area` and `plate_color` too. Without the file everything falls back to the
+static tables in `engine/plate_format.py`.
 
 ### Running fully offline (air-gapped)
 
@@ -310,6 +348,10 @@ is the main failure mode.
 python tests/smoke.py     # parser + province/usage tables + engine accuracy/latency on real samples
 ```
 
+The suite also covers the switchers and the reference data: model catalog + detector catalog, the
+`chars_v26` class list (39 entries, digits, yeh, ZWNJ heh), and `plate_data.json` (31 provinces, 90
+codes, sub-region + plate-type lookups). Optional items skip cleanly when their file is absent.
+
 Sample frames used for verification live in `samples/img-test/` (models + samples both from the
 `Dibachain/Platrix` release).
 
@@ -319,11 +361,12 @@ Sample frames used for verification live in `samples/img-test/` (models + sample
 
 ```
 alpr-persian/
-├── engine/          detection, enhancement, CRNN reader, plate format, free zones,
-│                    pipeline, ort_providers (TensorRT/CUDA/CPU), safe_io (ASCII snapshots)
+├── engine/          detection, enhancement, readers (CRNN + character detector), plate format,
+│                    province_data (plate_data.json), free zones, pipeline,
+│                    ort_providers (TensorRT/CUDA/CPU), safe_io (ASCII snapshots)
 ├── backend/         FastAPI app, SQLite layer, camera workers, grabber, event bus
 ├── frontend/        React + Vite dashboard (RTL Persian)
-├── models/          ONNX weights (downloaded)
+├── models/          ONNX weights (downloaded) + chars_v26.labels.json + plate_data.json
 ├── data/            alpr.db, snapshots/, demo_gate.mp4
 ├── samples/         reference frames
 ├── scripts/         fetch_models.py, fetch_hezar.py, trt_build.py

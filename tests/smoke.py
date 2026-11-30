@@ -38,7 +38,7 @@ def test_parsing() -> None:
     check("persian digits normalised", to_latin_digits("۰۱۲۳") == "0123")
     d = decode_full(p)
     check("province lookup", d["province"] == "اصفهان", d["province"])
-    check("usage lookup", d["usage"] == "شخصی", d["usage"])
+    check("usage lookup", d["usage"] in ("شخصی", "خودروهای شخصی"), d["usage"])
     check("unknown region", province_of("00") == "نامشخص")
     check("taxi usage", usage_of("ت") == "تاکسی")
 
@@ -81,7 +81,8 @@ def test_canonical_and_models() -> None:
     from engine import model_registry
 
     ids = model_registry.model_ids()
-    check("catalog has 3 models", len(ids) == 3, str(ids))
+    check("catalog has 4 models", len(ids) == 4, str(ids))
+    check("chars_v26 is catalogued", "chars_v26" in ids, str(ids))
     check("default is platrix", model_registry.DEFAULT_MODEL == "platrix")
     ok, _ = model_registry.available("platrix")
     check("platrix always available", ok)
@@ -100,6 +101,61 @@ def test_canonical_and_models() -> None:
         ok_off, why_off = model_registry.available("hezar_plate")
         check("offline blocks unfetched model", ok_off is False, why_off[:40])
     del os.environ["ALPR_OFFLINE"]
+
+    # ------------------------------------------------------------------ detectors
+    det_ids = model_registry.detector_ids()
+    check("two plate detectors", len(det_ids) == 2, str(det_ids))
+    check("default detector is platrix yolo8", model_registry.DEFAULT_DETECTOR == "platrix_yolo8")
+    check("detector catalog has entries", len(model_registry.detector_catalog()) == 2)
+    check("detector catalog reports availability",
+          all("available" in m for m in model_registry.detector_catalog()))
+    p_prim, p_fb = model_registry.detector_paths("platrix_yolo8")
+    check("platrix detector keeps its fallback", p_prim.endswith("plate_yolo.onnx") and p_fb is not None,
+          f"{p_prim} / {p_fb}")
+    y_prim, y_fb = model_registry.detector_paths("yolo11_plate")
+    check("yolo11 detector has no fallback", y_prim.endswith("plate_det_model.onnx") and y_fb is None,
+          f"{y_prim} / {y_fb}")
+
+    # ------------------------------------------------------- user-supplied models
+    if model_registry.packed("chars_v26"):
+        ok_c, why_c = model_registry.available("chars_v26")
+        check("chars_v26 available with labels", ok_c, why_c)
+        import json as _json
+
+        labels = _json.load(open(os.path.join(ROOT, "models", "chars_v26.labels.json"), encoding="utf-8"))
+        check("chars_v26 has 39 classes", len(labels) == 39, str(len(labels)))
+        check("chars_v26 digit classes", labels[:10] == list("0123456789"))
+        check("chars_v26 yeh is last", labels[38] == "ی", labels[38])
+        check("chars_v26 ZWNJ heh maps to heh", labels[31] == labels[32] == "ه")
+    else:
+        print("  (chars_best_v26.onnx not present, skipping)")
+
+
+def test_plate_data() -> None:
+    print("plate_data.json reference data")
+    from engine import province_data
+
+    d = province_data.data()
+    if not d.ok:
+        print("  (models/plate_data.json not present, skipping)")
+        return
+    check("31 provinces", len(d.provinces) == 31, str(len(d.provinces)))
+    check("region codes indexed", len(d.by_code) >= 90, str(len(d.by_code)))
+    check("tehran 44 resolves", (d.lookup("44") or {}).get("province") == "تهران", str(d.lookup("44")))
+    check("isphahan 13 resolves", (d.lookup("13") or {}).get("province") == "اصفهان", str(d.lookup("13")))
+    hit = d.lookup("43", "د") or {}
+    check("letter filtering picks a sub-region", bool(hit.get("area")), str(hit))
+    check("plate types loaded", len(d.type_list) >= 5, str(len(d.type_list)))
+    t = d.type_of("د") or {}
+    check("private plate type found", t.get("id") == "shakhsi", str(t.get("id")))
+    check("plate type carries colours", bool(t.get("bg") and t.get("color")), str(t))
+
+    plain = parse_plate("84د95343")
+    check("plain parse has no area", "area" not in plain, str(plain.keys()))
+    full = decode_full(parse_plate("84د95343"))
+    check("decode_full adds area", bool(full.get("area")), full.get("area"))
+    check("decode_full adds usage", bool(full.get("usage")), full.get("usage"))
+    check("decode_full adds plate colours", bool(full.get("plate_bg")), str(full.get("plate_bg")))
 
 
 def test_freezones() -> None:
@@ -174,6 +230,7 @@ if __name__ == "__main__":
     test_settings()
     test_freezones()
     test_canonical_and_models()
+    test_plate_data()
     test_engine()
     print()
     if FAILS:

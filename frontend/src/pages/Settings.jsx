@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, toFa } from '../api'
 
 const ORDER = [
+  'det_model',
   'ocr_model',
   'service_zone',
   'det_conf',
@@ -19,9 +20,9 @@ const GROUPS = {
   storage: { title: 'ثبت و ذخیره‌سازی', icon: '▤', hint: 'رفتار سیستم هنگام ثبت یک تردد' },
 }
 
-function Field({ name, spec, value, defaults, onChange, zones, ocrModels }) {
-  if (spec.type === 'enum' && name === 'ocr_model') {
-    const models = ocrModels || []
+function Field({ name, spec, value, defaults, onChange, zones, ocrModels, detModels }) {
+  if (spec.type === 'enum' && (name === 'ocr_model' || name === 'det_model')) {
+    const models = (name === 'det_model' ? detModels : ocrModels) || []
     const active = models.find((m) => m.id === value)
     return (
       <div className="set-row">
@@ -34,12 +35,15 @@ function Field({ name, spec, value, defaults, onChange, zones, ocrModels }) {
           {active && (
             <div className="set-help" style={{ marginTop: 6 }}>
               <span className="tag tl">{active.repo}</span>{' '}
-              <span className="tag">{active.speed_ms} ms</span>{' '}
+              {active.speed_ms && <span className="tag">{active.speed_ms} ms</span>}{' '}
               <span className="tag">{active.size_mb} MB</span>{' '}
               {active.kind === 'hezar' && (
                 active.offline_ready
                   ? <span className="tag green">روی دیسک — آفلاین</span>
                   : <span className="tag amber">از اینترنت لود می‌شود</span>
+              )}{' '}
+              {(active.kind === 'chars' || active.source === 'local') && (
+                <span className="tag green">فایل محلی models/</span>
               )}{' '}
               {active.kind === 'hezar' && !active.offline_ready && (
                 <span className="muted" style={{ fontSize: 11 }}>
@@ -255,13 +259,17 @@ export default function Settings() {
 
       {err && <div className="err">{err}</div>}
       {(() => {
-        const m = (data.ocr_models || []).find((x) => x.id === draft.ocr_model)
-        if (!m || m.available) return null
-        return (
-          <div className="err">
+        const missing = ['ocr_model', 'det_model'].map((key) => {
+          const list = key === 'det_model' ? data.det_models : data.ocr_models
+          const m = (list || []).find((x) => x.id === draft[key])
+          return m && !m.available ? { key, m } : null
+        }).filter(Boolean)
+        if (!missing.length) return null
+        return missing.map(({ m }) => (
+          <div className="err" key={m.id}>
             مدل «{m.label}» روی این سرور نصب نیست: {m.reason}. تا نصب نشدنش، موتور از مدل پیش‌فرض استفاده می‌کند.
           </div>
-        )
+        ))
       })()}
       {msg && <div className="pill" style={{ marginBottom: 12, color: 'var(--green)' }}>{msg}</div>}
 
@@ -275,7 +283,7 @@ export default function Settings() {
             <span className="muted" style={{ fontSize: 11.5 }}>{meta.hint}</span>
           </div>
           {ORDER.filter((k) => spec[k]?.group === g).map((k) => (
-            <Field key={k} name={k} spec={spec[k]} value={draft[k]} defaults={defaults} onChange={set} zones={data.zones} ocrModels={data.ocr_models} />
+            <Field key={k} name={k} spec={spec[k]} value={draft[k]} defaults={defaults} onChange={set} zones={data.zones} ocrModels={data.ocr_models} detModels={data.det_models} />
           ))}
         </div>
       ))}

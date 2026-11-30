@@ -13,6 +13,8 @@ frontend/dist/
 # model weights (fetched by scripts/fetch_models.py)
 models/*.onnx
 models/*.labels.json
+# ...except the class list that is source data, not a download (chars_v26)
+!models/chars_v26.labels.json
 models/.cache/
 
 # runtime data / private footage

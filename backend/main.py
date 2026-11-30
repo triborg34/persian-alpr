@@ -49,6 +49,7 @@ async def lifespan(app: FastAPI):
         det_conf=float(os.environ.get("ALPR_DET_CONF", "0.35")),
         ocr_conf=float(os.environ.get("ALPR_OCR_CONF", "0.45")),
         ocr_model=settings_store.get().get("ocr_model"),
+        det_model=settings_store.get().get("det_model"),
     )
     manager = CameraManager(engine)
     manager.start_all_enabled()
@@ -111,7 +112,9 @@ def _det_to_payload(d, ms: float) -> dict:
         "part2": d.parsed.get("part2"),
         "region": d.parsed.get("region"),
         "province": d.parsed.get("province"),
+        "area": d.parsed.get("area"),
         "usage": d.parsed.get("usage"),
+        "plate_color": d.parsed.get("plate_bg"),
         "plate_type": d.parsed.get("plate_type", "national"),
         "zone_name": d.parsed.get("zone_name"),
         "serial": d.parsed.get("serial"),
@@ -126,6 +129,7 @@ def _det_to_payload(d, ms: float) -> dict:
 class SettingsPatch(BaseModel):
     service_zone: str | None = None
     ocr_model: str | None = None
+    det_model: str | None = None
     det_conf: float | None = None
     ocr_conf: float | None = None
     min_plate_px: int | None = None
@@ -138,12 +142,14 @@ class SettingsPatch(BaseModel):
 
 @app.get("/api/models")
 def models() -> dict:
-    from engine import ocr_catalog
+    from engine import detector_catalog, ocr_catalog
 
     return {
         "active": engine.ocr_model if engine else None,
+        "active_detector": engine.det_model if engine else None,
         "running": engine.providers() if engine else None,
         "items": ocr_catalog(),
+        "detectors": detector_catalog(),
     }
 
 
@@ -173,6 +179,15 @@ def put_settings(patch: SettingsPatch) -> dict:
         if not engine.set_ocr_model(data["ocr_model"]):
             raise HTTPException(500, "بارگذاری مدل جدید ناموفق بود؛ مدل قبلی فعال ماند")
         model_note = f"{data['ocr_model']} → {engine.providers().get('reader')}"
+    if "det_model" in data and engine is not None:
+        from engine import model_registry
+
+        ok, why = model_registry.detector_available(data["det_model"])
+        if not ok:
+            raise HTTPException(400, f"این مدل تشخیص قابل استفاده نیست: {why}")
+        if not engine.set_det_model(data["det_model"]):
+            raise HTTPException(500, "بارگذاری مدل تشخیص جدید ناموفق بود؛ مدل قبلی فعال ماند")
+        model_note = f"{data['det_model']} → {engine.providers().get('detector')}"
 
     updated = settings_store.update(data)
     bus.publish({"type": "settings", "data": updated})
@@ -210,6 +225,7 @@ async def recognize(file: UploadFile = File(...), save: bool = Query(default=Fal
         use_fallback=bool(s["use_fallback"]),
         freezone=s.get("service_zone") or "national",
         ocr_model=s.get("ocr_model"),
+        det_model=s.get("det_model"),
     )
     payload = [_det_to_payload(d, ms) for d in dets]
     if save:
@@ -273,6 +289,7 @@ async def recognize_annotated(file: UploadFile = File(...)) -> Response:
         use_fallback=bool(s["use_fallback"]),
         freezone=s.get("service_zone") or "national",
         ocr_model=s.get("ocr_model"),
+        det_model=s.get("det_model"),
     )
     ok, buf = cv2.imencode(".jpg", annotate(img, dets), [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     return Response(buf.tobytes(), media_type="image/jpeg", headers={"X-Plates": str(len(dets))})

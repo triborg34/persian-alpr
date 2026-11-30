@@ -122,6 +122,7 @@ class CameraWorker(threading.Thread):
                 use_fallback=bool(s["use_fallback"]),
                 freezone=s.get("service_zone") or "national",
                 ocr_model=s.get("ocr_model"),
+                det_model=s.get("det_model"),
             )
             vis = annotate(frame, dets) if dets else frame
             self._publish_preview(vis)
