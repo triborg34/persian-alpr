@@ -8,11 +8,12 @@ from typing import List
 import cv2
 import numpy as np
 
-from .detector import PlateDetector
+from .detector import PlateBox, PlateDetector, nms
 from . import model_registry
 from .ort_providers import active_providers
 from .plate_format import decode_full
 from .reader import parse_plate, pretty, to_persian_digits
+from .vehicle_gate import VehicleGate, crop_pad
 
 
 @dataclass
@@ -25,6 +26,11 @@ class PlateDetection:
     bbox: tuple[int, int, int, int]
     crop: np.ndarray = field(repr=False)
     text: str = ""        # convenience = plate
+    track_id: int = 0     # set by the tracker when one is used
+    votes: int = 0        # how many frames agreed on this plate
+    raw_plate: str = ""   # this frame's own read, before voting
+    vehicle: str = ""     # car / bus / truck when the vehicle gate ran
+    refined: bool = False # a native-resolution second pass improved the box
 
     @property
     def score(self) -> float:
@@ -48,6 +54,16 @@ class ALPREngine:
         self.det_model = det_model if model_registry.detector_available(det_model)[0] else model_registry.DEFAULT_DETECTOR
         primary, fallback = model_registry.detector_paths(self.det_model)
         self.detector = PlateDetector(primary, fallback_path=fallback, threads=threads)
+        self.veh_model = None
+        self.vehicles: VehicleGate | None = None
+        veh_path = model_registry.vehicle_path()
+        if veh_path:
+            try:
+                self.vehicles = VehicleGate(veh_path, threads=threads)
+                self.veh_model = model_registry.DEFAULT_VEHICLE
+            except Exception as exc:  # pragma: no cover - model optional
+                print(f"[alpr] vehicle gate unavailable: {exc}")
+                self.vehicles = None
         self.ocr_model = ocr_model if model_registry.preload(ocr_model, model_dir, threads) else model_registry.DEFAULT_MODEL
         self.reader = model_registry.build(self.ocr_model, model_dir, threads)
         self._reader_lock = __import__("threading").Lock()
@@ -107,10 +123,78 @@ class ALPREngine:
         info = active_providers()
         info["detector"] = self.detector.providers
         info["reader"] = self.reader.providers
+        info["vehicle_gate"] = self.vehicles.providers if self.vehicles else []
+        info["veh_model"] = self.veh_model
         info["det_model"] = self.det_model
         info["ocr_model"] = self.ocr_model
         return info
 
+
+    # ------------------------------------------------------------ box search
+    def _search(self, frame: np.ndarray, det_conf: float, use_fallback: bool,
+                min_plate_px: int, vehicle_gate: bool, veh_conf: float,
+                gate_fallback: bool) -> tuple[List[PlateBox], dict]:
+        """Where to look for plates: whole frame, or inside detected vehicles.
+
+        With the gate on, each vehicle is cropped at native resolution and the
+        plate detector runs inside it, so the plate reaches the network with the
+        pixels the camera captured instead of a 3x downsampled copy. A vehicle
+        label is returned per box so callers can show it.
+        """
+        tags: dict = {}
+        if vehicle_gate and self.vehicles is not None:
+            vehicles = self.vehicles.detect(frame, veh_conf)
+            if vehicles:
+                boxes: List[PlateBox] = []
+                for v in vehicles:
+                    x1, y1, x2, y2 = crop_pad(frame, v)
+                    roi = frame[y1:y2, x1:x2]
+                    if roi.size == 0:
+                        continue
+                    for b in self.detector.detect(roi, det_conf, use_fallback=False, min_px=0):
+                        boxes.append(
+                            PlateBox(x1 + b.x1, y1 + b.y1, x1 + b.x2, y1 + b.y2, b.conf)
+                        )
+                        tags[(x1 + b.x1, y1 + b.y1, x1 + b.x2, y1 + b.y2)] = v.label
+                if boxes:
+                    # Two overlapping vehicles (or a truck inside a car box) can
+                    # report the same plate twice: keep one box per plate.
+                    xyxy = np.array([[b.x1, b.y1, b.x2, b.y2] for b in boxes], dtype=np.float32)
+                    scores = np.array([b.conf for b in boxes], dtype=np.float32)
+                    keep = nms(xyxy, scores, 0.5)
+                    boxes = [boxes[i] for i in keep]
+                    boxes.sort(key=lambda b: b.w * b.h, reverse=True)
+                    return boxes, tags
+            if not gate_fallback:
+                return [], tags
+        return self.detector.detect(frame, det_conf, use_fallback, min_plate_px), tags
+
+    def _refine(self, frame: np.ndarray, box: PlateBox, det_conf: float, grow: float = 1.9) -> tuple[PlateBox, bool]:
+        """Second plate pass on a native-resolution crop around a coarse box.
+
+        The first pass sees the frame resampled to the detector's input size, so a
+        distant plate can lose most of its pixels before detection. Re-running on
+        a tight native crop restores them. Keeps the better box of the two.
+        """
+        cx, cy = (box.x1 + box.x2) // 2, (box.y1 + box.y2) // 2
+        w, h = int(box.w * grow), int(box.h * grow)
+        x1 = max(0, cx - w // 2)
+        y1 = max(0, cy - h // 2)
+        x2 = min(frame.shape[1], x1 + w)
+        y2 = min(frame.shape[0], y1 + h)
+        roi = frame[y1:y2, x1:x2]
+        if roi.size == 0 or roi.shape[0] < 16 or roi.shape[1] < 24:
+            return box, False
+        cands = self.detector.detect(roi, max(0.15, det_conf * 0.6), use_fallback=False)
+        if not cands:
+            return box, False
+        best = max(cands, key=lambda b: b.conf)
+        grown = PlateBox(x1 + best.x1, y1 + best.y1, x1 + best.x2, y1 + best.y2, best.conf)
+        # Accept the refined box only when it is genuinely better: a plate of the
+        # same size with more confidence, or a tighter box with similar confidence.
+        if grown.conf > box.conf + 0.03:
+            return grown, True
+        return box, False
 
     def process_frame(
         self,
@@ -123,11 +207,21 @@ class ALPREngine:
         freezone: str | None = None,
         ocr_model: str | None = None,
         det_model: str | None = None,
+        vehicle_gate: bool = False,
+        veh_conf: float = 0.35,
+        gate_fallback: bool = True,
+        refine: bool = False,
+        refine_below_px: int = 260,
+        tracker=None,
     ) -> tuple[List[PlateDetection], float]:
         """Read every plate in one frame.
 
         Thresholds default to the values the engine was created with, but can be
         overridden per call so the dashboard can change them at runtime.
+
+        ``tracker`` (an ``engine.tracker.PlateTracker``, one per camera) enables
+        multi-frame voting: a plate seen on several frames keeps the most-voted
+        read instead of whichever frame happened to be decoded first.
         """
         if ocr_model and ocr_model != self.ocr_model:
             self.set_ocr_model(ocr_model)
@@ -137,26 +231,25 @@ class ALPREngine:
         ocr_conf = self.ocr_conf if ocr_conf is None else float(ocr_conf)
         t0 = time.perf_counter()
         out: List[PlateDetection] = []
-        boxes = self.detector.detect(frame, det_conf, use_fallback, min_plate_px)[:max_plates]
-        # Character-detector readers need the full frame (not the crop) and can
-        # read every plate of the frame in one pass.
-        ready = None
-        read_many = getattr(self.reader, "read_many", None)
-        if read_many is not None and boxes:
-            try:
-                ready = list(read_many(frame, boxes, ocr_conf))
-            except Exception as exc:
-                print(f"[alpr] frame reader failed, falling back to crops: {exc}")
-                ready = None
+        boxes, tags = self._search(
+            frame, det_conf, use_fallback, min_plate_px, vehicle_gate, veh_conf, gate_fallback
+        )
+        boxes = boxes[:max_plates]
+
+        refined_flags: dict = {}
+        if refine:
+            for i, box in enumerate(boxes):
+                if box.w < refine_below_px:
+                    new_box, changed = self._refine(frame, box, det_conf)
+                    if changed:
+                        boxes[i] = new_box
+                        refined_flags[i] = True
+
         for idx, box in enumerate(boxes):
             crop = box.crop(frame)
             if crop.size == 0:
                 continue
-            rd = ready[idx] if ready is not None and idx < len(ready) else None
-            if rd is None or not rd.text or rd.confidence < ocr_conf:
-                alt = self.reader.read_best(crop, ocr_conf)
-                if rd is None or not rd.text or alt.confidence > rd.confidence:
-                    rd = alt
+            rd = self.reader.read_best(crop, ocr_conf)
             if not rd.text or rd.confidence < ocr_conf:
                 continue
             parsed = decode_full(parse_plate(rd.text, freezone), freezone)
@@ -170,8 +263,20 @@ class ALPREngine:
                     bbox=(box.x1, box.y1, box.x2, box.y2),
                     crop=crop,
                     text=rd.text,
+                    raw_plate=rd.text,
+                    vehicle=tags.get((box.x1, box.y1, box.x2, box.y2), ""),
+                    refined=refined_flags.get(idx, False),
                 )
             )
+
+        if tracker is not None and out:
+            tracker.update(out)
+            # A vote can change the text: rebuild the display fields to match.
+            for d in out:
+                if d.raw_plate and d.plate != d.raw_plate:
+                    d.parsed = decode_full(parse_plate(d.plate, freezone), freezone)
+                    d.display = pretty(d.parsed)
+
         return out, round((time.perf_counter() - t0) * 1000, 1)
 
     def process_image(self, bgr: np.ndarray) -> tuple[List[PlateDetection], float]:

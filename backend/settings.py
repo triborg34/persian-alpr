@@ -17,6 +17,7 @@ from engine.model_registry import (
     detector_catalog,
     detector_ids,
     model_ids as ocr_model_ids,
+    vehicle_catalog,
 )
 
 # key -> (default, min, max, label, group)
@@ -45,6 +46,46 @@ SPEC: Dict[str, Dict[str, Any]] = {
         "default": 1, "min": 0, "max": 1, "type": "bool",
         "label": "تشخیص کامیون/شب با مدل دوم", "group": "detection",
         "help": "اجرای مدل پشتیبان وقتی مدل اصلی پلاکی پیدا نکند (کمی کندتر).",
+    },
+    "vehicle_gate": {
+        "default": 0, "min": 0, "max": 1, "type": "bool",
+        "label": "اول خودرو، بعد پلاک (گیت خودرو)", "group": "detection",
+        "help": "مدل خودرو ابتدا کادر خودرو را پیدا می‌کند و پلاک فقط داخل آن و با رزولوشن "
+                "کامل دوربین جستجو می‌شود. برای دوربین‌های ۱۰۸۰p و بالاتر مفید است؛ در دوربین "
+                "کم‌رزولوشن یا وقتی خودرو کامل در کادر نیست می‌تواند پلاک‌ها را از دست بدهد.",
+    },
+    "veh_conf": {
+        "default": 0.35, "min": 0.05, "max": 0.9, "type": "float",
+        "label": "آستانه اطمینان مدل خودرو", "group": "detection",
+        "help": "فقط وقتی گیت خودرو روشن است استفاده می‌شود.",
+    },
+    "gate_fallback": {
+        "default": 1, "min": 0, "max": 1, "type": "bool",
+        "label": "اگر خودرویی پیدا نشد، کل قاب بررسی شود", "group": "detection",
+        "help": "حالت ایمن: گیت خودرو فقط به‌عنوان اولویت است، نه محدودیت.",
+    },
+    "refine": {
+        "default": 1, "min": 0, "max": 1, "type": "bool",
+        "label": "بازبینی پلاک‌های دور با رزولوشن کامل", "group": "detection",
+        "help": "برای پلاک‌های کوچک، جستجوی دوم روی برش با رزولوشن اصلی انجام می‌شود "
+                "(دقت بیشتر، کمی کندتر).",
+    },
+    "refine_below_px": {
+        "default": 260, "min": 40, "max": 800, "type": "int",
+        "label": "حد عرض پلاک برای بازبینی (پیکسل)", "group": "detection",
+        "help": "پلاک‌های باریک‌تر از این مقدار بازبینی می‌شوند.",
+    },
+    "use_tracker": {
+        "default": 1, "min": 0, "max": 1, "type": "bool",
+        "label": "رأی‌گیری چندفریمی (ردیابی پلاک)", "group": "detection",
+        "help": "همان پلاک در چند فریم رأی می‌دهد و بهترین خوانش انتخاب می‌شود؛ "
+                "برای خودروهای سریع و شب بسیار مؤثر است.",
+    },
+    "vote_min": {
+        "default": 1, "min": 1, "max": 6, "type": "int",
+        "label": "حداقل رأی برای ثبت تردد", "group": "detection",
+        "help": "۱ = همان اولین فریم ثبت می‌شود (سریع‌ترین). ۲ یا ۳ = تا تأیید چند فریم "
+                "صبر می‌کند؛ خطای خواندن کمتر اما خودروهای بسیار سریع ممکن است از دست بروند.",
     },
     "ocr_model": {
         "default": DEFAULT_OCR_MODEL, "type": "enum", "options": ocr_model_ids(),
@@ -145,6 +186,7 @@ class SettingsStore:
             },
             "ocr_models": ocr_catalog(),
             "det_models": detector_catalog(),
+            "veh_models": vehicle_catalog(),
             "zones": {
                 "choices": ZONE_CHOICES,
                 "labels": {z: zone_label(z) for z in ZONE_CHOICES},

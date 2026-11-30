@@ -215,6 +215,64 @@ def test_freezones() -> None:
     check("national still national", n["plate_type"] == "national" and n["province"] == "خوزستان", n["province"])
 
 
+def test_tracker() -> None:
+    print("tracker + multi-frame voting")
+    from engine.tracker import PlateTracker, Track
+
+    # A blur-biased pass: two sharp reads, then the same wrong read three times.
+    t = Track(track_id=1, box=(0, 0, 10, 10))
+    t.add("42د61613", 0.99)
+    t.add("42د61613", 0.98)
+    for _ in range(3):
+        t.add("42د24936", 0.62)
+    check("confidence beats majority (blur bias)", t.winner == "42د61613", str(t.winner))
+    check("votes count the winning text only", t.votes_for_winner == 2, str(t.votes_for_winner))
+
+    from types import SimpleNamespace as NS
+
+    tracker = PlateTracker()
+    a = NS(bbox=(100, 100, 200, 140), plate="11ب11111", ocr_conf=0.8, text="11ب11111")
+    tracker.update([a])
+    b = NS(bbox=(104, 102, 204, 142), plate="11ب11111", ocr_conf=0.9, text="11ب11111")
+    tracker.update([b])
+    check("track id is stable across frames", a.track_id == b.track_id == 1, f"{a.track_id}/{b.track_id}")
+    check("votes accumulate", b.votes == 2, str(b.votes))
+
+    c = NS(bbox=(600, 400, 700, 440), plate="22ج22222", ocr_conf=0.7, text="22ج22222")
+    tracker.update([c])
+    check("a distant plate gets its own track", c.track_id == 2, str(c.track_id))
+
+    # A better read on a later frame must replace the reported plate.
+    d = NS(bbox=(104, 102, 204, 142), plate="11ب11111", ocr_conf=0.32, text="11ب11111", raw_plate="11ب11111")
+    tracker.update([d])
+    check("winner survives a worse frame", d.plate == "11ب11111", str(d.plate))
+    tracker.reset()
+    check("reset clears tracks", tracker.tracks == [])
+
+
+def test_vehicle_gate() -> None:
+    print("vehicle gate")
+    from engine import model_registry
+
+    path = model_registry.vehicle_path()
+    if not path:
+        print("  (yolov8n_vehicles.onnx not present, skipping)")
+        return
+    check("vehicle model catalogued", len(model_registry.vehicle_catalog()) == 1)
+    check("vehicle model available", model_registry.vehicle_catalog()[0]["available"] is True)
+    from engine.vehicle_gate import COCO_VEHICLES, VehicleGate
+
+    check("only car/bus/truck are kept", sorted(COCO_VEHICLES) == [2, 5, 7], str(COCO_VEHICLES))
+    gate = VehicleGate(path)
+    found = 0
+    for p in sorted(glob.glob(os.path.join(ROOT, "samples", "img-test", "*.jpg"))):
+        veh = gate.detect(cv2.imread(p), 0.35)
+        found += bool(veh)
+        for v in veh:
+            check(f"vehicle label from {os.path.basename(p)}", v.label in COCO_VEHICLES.values(), v.label)
+    check("gate finds vehicles in some frames", found >= 3, f"{found}/10")
+
+
 def test_settings() -> None:
     print("settings")
     from backend.settings import SPEC, SettingsStore
@@ -261,6 +319,8 @@ if __name__ == "__main__":
     test_freezones()
     test_canonical_and_models()
     test_plate_data()
+    test_tracker()
+    test_vehicle_gate()
     test_engine()
     print()
     if FAILS:

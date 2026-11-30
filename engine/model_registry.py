@@ -133,6 +133,23 @@ DETECTOR_CATALOG: List[Dict[str, Any]] = [
 ]
 _DET_BY_ID = {m["id"]: m for m in DETECTOR_CATALOG}
 DEFAULT_DETECTOR = "platrix_yolo8"
+
+# Vehicle gate: a COCO detector used to find cars first, so the plate search runs
+# on native-resolution crops. Optional — the pipeline works without it.
+VEHICLE_CATALOG: List[Dict[str, Any]] = [
+    {
+        "id": "yolov8n_vehicles",
+        "label": "YOLOv8n COCO — خودرو/اتوبوس/کامیون",
+        "kind": "onnx",
+        "runtime": "onnxruntime",
+        "repo": "yolov8n_vehicles.onnx (محلی)",
+        "file": "yolov8n_vehicles.onnx",
+        "classes": [2, 5, 7],
+        "size_mb": 13,
+        "note": "اول خودرو را پیدا می‌کند، بعد پلاک را داخل کادر خودرو و با رزولوشن کامل می‌خواند.",
+    },
+]
+DEFAULT_VEHICLE = "yolov8n_vehicles"
 _CACHE: Dict[str, Any] = {}
 _LOCK = threading.Lock()
 
@@ -204,6 +221,32 @@ def detector_catalog() -> List[Dict[str, Any]]:
         ok, why = detector_available(m["id"])
         out.append({**m, "available": ok, "reason": why})
     return out
+
+
+def vehicle_ids() -> List[str]:
+    return [m["id"] for m in VEHICLE_CATALOG]
+
+
+def vehicle_path(model_id: str = "") -> Optional[str]:
+    """Path of the vehicle-gate ONNX, or None when it is not installed."""
+    m = next((x for x in VEHICLE_CATALOG if x["id"] == (model_id or DEFAULT_VEHICLE)), None)
+    if not m:
+        return None
+    p = os.path.join(os.path.abspath(_models_dir()), m["file"])
+    if os.path.exists(p) and os.path.getsize(p) > 1024:
+        return p
+    return None
+
+
+def vehicle_catalog() -> List[Dict[str, Any]]:
+    return [
+        {
+            **m,
+            "available": vehicle_path(m["id"]) is not None,
+            "reason": "" if vehicle_path(m["id"]) else f"فایل {m['file']} در models/ نیست",
+        }
+        for m in VEHICLE_CATALOG
+    ]
 
 
 def detector_paths(model_id: str) -> tuple[str, Optional[str]]:

@@ -62,6 +62,10 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=20.0, help="max seconds for stream mode")
     ap.add_argument("--ocr-model", default=os.environ.get("ALPR_OCR_MODEL", ""), help="reader id (see /api/models): platrix, chars_v26, hezar_plate")
     ap.add_argument("--det-model", default=os.environ.get("ALPR_DET_MODEL", ""), help="plate detector id: platrix_yolo8, yolo11_plate")
+    ap.add_argument("--vehicle-gate", action="store_true", help="detect cars first, then plates inside them")
+    ap.add_argument("--veh-conf", type=float, default=float(os.environ.get("ALPR_VEH_CONF", 0.35)))
+    ap.add_argument("--no-refine", action="store_true", help="disable the native-resolution second pass")
+    ap.add_argument("--no-track", action="store_true", help="disable multi-frame voting (video/stream)")
     ap.add_argument("--json", help="write JSON results here")
     ap.add_argument("--csv", help="write CSV results here")
     ap.add_argument("--save-annotated", help="folder for annotated output")
@@ -74,6 +78,14 @@ def main() -> int:
     if args.det_model:
         if not engine.set_det_model(args.det_model):
             print(f"detector {args.det_model} is not loadable, keeping {engine.det_model}")
+    run_kw = dict(
+        vehicle_gate=args.vehicle_gate,
+        veh_conf=args.veh_conf,
+        refine=not args.no_refine,
+    )
+    from engine.tracker import PlateTracker
+
+    tracker = None if args.no_track else PlateTracker()
     out_dir = args.save_annotated
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -91,7 +103,7 @@ def main() -> int:
             if img is None:
                 print(f"skip (unreadable): {p}")
                 continue
-            dets, ms = engine.process_frame(img)
+            dets, ms = engine.process_frame(img, **run_kw)
             print(f"{os.path.basename(p)}  ({ms} ms, {len(dets)} plate(s))")
             show(records(dets, p, ms))
             all_recs += records(dets, p, ms)
@@ -112,7 +124,7 @@ def main() -> int:
             i += 1
             if i % max(1, args.stride):
                 continue
-            dets, ms = engine.process_frame(frame)
+            dets, ms = engine.process_frame(frame, tracker=tracker, **run_kw)
             for d in dets:
                 if not d.parsed.get("valid"):
                     continue
@@ -138,7 +150,7 @@ def main() -> int:
             ok, frame = cap.read()
             if not ok:
                 break
-            dets, ms = engine.process_frame(frame)
+            dets, ms = engine.process_frame(frame, tracker=tracker, **run_kw)
             for d in dets:
                 if not d.parsed.get("valid"):
                     continue

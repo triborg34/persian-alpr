@@ -243,6 +243,36 @@ indexes it once and `decode_full()` attaches `area`, `plate_type_id`, `plate_bg`
 detection; the API returns `area` and `plate_color` too. Without the file everything falls back to the
 static tables in `engine/plate_format.py`.
 
+### 5.4 Small, distant and fast plates
+
+Three optional stages attack the frame where a single pass fails. All are off-by-default-safe and
+measurable per camera; numbers below are the 10 reference frames, CPU.
+
+| stage | what it does | measured (10 frames) |
+| --- | --- | --- |
+| **refine** (`refine`, on by default) | when a plate box is narrower than `refine_below_px`, run the plate detector again on a native-resolution crop around it and keep the better box | 10/10 · 148 ms → 228 ms |
+| **vehicle gate** (`vehicle_gate`, off by default) | `yolov8n_vehicles.onnx` (COCO: car/bus/truck) finds the vehicle first, then the plate is searched inside that native-resolution crop | 10/10 · 148 ms → 395 ms (with fallback) · **6/10 without fallback** |
+| **tracker + voting** (`use_tracker`, on by default) | one track per plate per camera; the report keeps the most confident read of the pass | **4/10 on the last frame of a blurred pass → 10/10 voted** |
+
+Why the gate needs `gate_fallback` on: if the vehicle detector misses a car (motorcycle, a car half out
+of frame, night silhouette) the plate is lost entirely — 4 frames of the reference set. With the fallback
+the gate only *prioritises* vehicles, so it cannot lose a plate, it only costs time. Enable it when your
+cameras are 1080p or better, where the single-stage pass throws away most of the plate's pixels.
+
+The winner of a track is the read with the best **OCR confidence × crop sharpness** (Laplacian
+variance). Both simpler rules were measured and are wrong on a 2-sharp/3-blurred pass:
+
+| vote rule | result |
+| --- | --- |
+| most votes | 4/10 — once a car blurs, every later frame repeats the *same* wrong string, so the blur wins the majority |
+| highest OCR confidence | 9/10 — blur can make the reader *more* confident (`س` read as `ص` at 0.98 vs the sharp frame's 0.91) |
+| confidence × sharpness | **10/10** — the blurry crop scored 907 against 5 322 for the sharp one |
+
+`vote_min` (default 1) can hold a plate back until it has been read on *n* frames — 2 or 3 removes
+one-frame flukes at the cost of dropping very fast cars.
+
+CLI equivalents: `--vehicle-gate`, `--veh-conf`, `--no-refine`, `--no-track`.
+
 ### Running fully offline (air-gapped)
 
 ```bash

@@ -115,6 +115,10 @@ def _det_to_payload(d, ms: float) -> dict:
         "area": d.parsed.get("area"),
         "usage": d.parsed.get("usage"),
         "plate_color": d.parsed.get("plate_bg"),
+        "track_id": getattr(d, "track_id", 0),
+        "votes": getattr(d, "votes", 0),
+        "vehicle": getattr(d, "vehicle", ""),
+        "refined": getattr(d, "refined", False),
         "plate_type": d.parsed.get("plate_type", "national"),
         "zone_name": d.parsed.get("zone_name"),
         "serial": d.parsed.get("serial"),
@@ -135,6 +139,13 @@ class SettingsPatch(BaseModel):
     min_plate_px: int | None = None
     max_plates: int | None = None
     use_fallback: bool | int | None = None
+    vehicle_gate: bool | int | None = None
+    veh_conf: float | None = None
+    gate_fallback: bool | int | None = None
+    refine: bool | int | None = None
+    refine_below_px: int | None = None
+    use_tracker: bool | int | None = None
+    vote_min: int | None = None
     dedupe_s: int | None = None
     save_frames: bool | int | None = None
     frame_width: int | None = None
@@ -142,7 +153,7 @@ class SettingsPatch(BaseModel):
 
 @app.get("/api/models")
 def models() -> dict:
-    from engine import detector_catalog, ocr_catalog
+    from engine import detector_catalog, ocr_catalog, vehicle_catalog
 
     return {
         "active": engine.ocr_model if engine else None,
@@ -150,6 +161,7 @@ def models() -> dict:
         "running": engine.providers() if engine else None,
         "items": ocr_catalog(),
         "detectors": detector_catalog(),
+        "vehicles": vehicle_catalog(),
     }
 
 
@@ -226,6 +238,11 @@ async def recognize(file: UploadFile = File(...), save: bool = Query(default=Fal
         freezone=s.get("service_zone") or "national",
         ocr_model=s.get("ocr_model"),
         det_model=s.get("det_model"),
+        vehicle_gate=bool(s.get("vehicle_gate", 0)),
+        veh_conf=float(s.get("veh_conf", 0.35)),
+        gate_fallback=bool(s.get("gate_fallback", 1)),
+        refine=bool(s.get("refine", 1)),
+        refine_below_px=int(s.get("refine_below_px", 260)),
     )
     payload = [_det_to_payload(d, ms) for d in dets]
     if save:
@@ -290,6 +307,11 @@ async def recognize_annotated(file: UploadFile = File(...)) -> Response:
         freezone=s.get("service_zone") or "national",
         ocr_model=s.get("ocr_model"),
         det_model=s.get("det_model"),
+        vehicle_gate=bool(s.get("vehicle_gate", 0)),
+        veh_conf=float(s.get("veh_conf", 0.35)),
+        gate_fallback=bool(s.get("gate_fallback", 1)),
+        refine=bool(s.get("refine", 1)),
+        refine_below_px=int(s.get("refine_below_px", 260)),
     )
     ok, buf = cv2.imencode(".jpg", annotate(img, dets), [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     return Response(buf.tobytes(), media_type="image/jpeg", headers={"X-Plates": str(len(dets))})

@@ -67,6 +67,10 @@ class CameraWorker(threading.Thread):
         self.preview_lock = threading.Lock()
         self._recent: Dict[str, float] = {}
         self._interval = 1.0 / max(0.2, self.fps_limit)
+        # one tracker per camera: votes are per vehicle pass, never shared
+        from engine.tracker import PlateTracker
+
+        self.tracker = PlateTracker()
         self.grabber: Optional[FreshestFrame] = None
 
     # -------------------------------------------------------------------- run
@@ -113,6 +117,8 @@ class CameraWorker(threading.Thread):
 
             s = store.get()
             det_conf = self.conf_override if self.conf_override > 0 else float(s["det_conf"])
+            if not s.get("use_tracker", 1) and self.tracker.tracks:
+                self.tracker.reset()
             dets, ms = self.engine.process_frame(
                 frame,
                 max_plates=int(s["max_plates"]),
@@ -123,13 +129,24 @@ class CameraWorker(threading.Thread):
                 freezone=s.get("service_zone") or "national",
                 ocr_model=s.get("ocr_model"),
                 det_model=s.get("det_model"),
+                vehicle_gate=bool(s.get("vehicle_gate", 0)),
+                veh_conf=float(s.get("veh_conf", 0.35)),
+                gate_fallback=bool(s.get("gate_fallback", 1)),
+                refine=bool(s.get("refine", 1)),
+                refine_below_px=int(s.get("refine_below_px", 260)),
+                tracker=self.tracker if s.get("use_tracker", 1) else None,
             )
             vis = annotate(frame, dets) if dets else frame
             self._publish_preview(vis)
 
             dedupe = float(s["dedupe_s"])
+            vote_min = int(s.get("vote_min", 1) or 1)
             for d in dets:
                 if not d.parsed.get("valid"):
+                    continue
+                # with vote_min > 1 a plate must agree on several frames before
+                # it is written to the database (fewer wrong rows at speed)
+                if vote_min > 1 and getattr(d, "votes", 0) < vote_min:
                     continue
                 if now - self._recent.get(d.plate, 0) < dedupe:
                     continue

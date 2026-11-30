@@ -7,6 +7,8 @@ from .model_registry import (
     detector_catalog,
     detector_ids,
     model_ids as ocr_model_ids,
+    vehicle_catalog,
+    vehicle_ids,
 )
 from .free_zones import FREE_ZONES, ZONE_CHOICES, zone_for_code, zone_label
 from .safe_io import ascii_slug, imwrite_safe, resolve_snapshot, safe_filename
@@ -39,4 +41,6 @@ __all__ = [
     "ocr_model_ids",
     "detector_catalog",
     "detector_ids",
+    "vehicle_catalog",
+    "vehicle_ids",
 ]

@@ -25,6 +25,7 @@ No cloud calls at runtime; runs air-gapped.
 | 6 | Ops features | TensorRT/CUDA path, settings page (thresholds), system panel, gallery, Arvand zone |
 | 7 | Models + offline | Hezar CRNN switching, `ی` bug fix, canonical digits, offline fetcher + local-first loading |
 | 8 | User-supplied models | `chars_best_v26` character reader (class map reverse-engineered + verified), second selectable plate detector, `plate_data.json` province/sub-region/plate-type data |
+| 9 | Small/distant/fast plates | native-resolution refine pass, vehicle gate (YOLOv8n COCO), plate tracker with confidence-ranked voting |
 
 ## 3. Architecture
 
@@ -120,6 +121,32 @@ Two foreign ONNX models were dropped into `models/` and made first-class, select
 | tests | +23 assertions (catalogs, class list, letterbox geometry, 10/10 read of the reference set); 85 total, green |
 
 ## 9. Known limitations
+
+## 8c. Round 9 — the hard frames (small, distant, fast)
+
+Three stages, each measured before being kept.
+
+| Stage | Where | Result on the 10 reference frames |
+|---|---|---|
+| refine (native-res second pass under `refine_below_px`) | `pipeline._refine` | 10/10, 148 → 228 ms |
+| vehicle gate (YOLOv8n COCO car/bus/truck, plate searched inside the vehicle crop) | `engine/vehicle_gate.py` | 10/10 at 395 ms **with** `gate_fallback`; **6/10** without it (a missed car means a lost plate) |
+| tracker + voting (one track per plate per camera) | `engine/tracker.py` | last frame of a 2-sharp/3-blurred pass: **4/10 → 10/10** voted (gate on or off) |
+
+What the measurements changed:
+
+* **Vote by confidence x sharpness.** Counting votes was worst (4/10): once a car blurs, every later
+  frame repeats the same wrong string, so the majority is the degraded read. Confidence alone reached
+  9/10 - blur can make the reader *more* sure of a wrong glyph (`س` as `ص`, 0.98 against 0.91).
+  Weighting the OCR confidence by the crop's Laplacian variance reached 10/10 (blur 907 vs sharp 5322).
+* **`gate_fallback` defaults to on.** Without it the gate becomes a filter and cascade recall bites.
+* **Rejected: car-first *instead of* plate-first at low resolution.** Downscaled-frame tests gave no gain
+  and lost frames (platrix 9/10 -> 7/10; 2x2 tiling 9/10 -> 6/10). Cropping cannot create pixels the
+  capture never had - only preserve ones the detector's 640 input was throwing away.
+* **Overlapping vehicles double-report a plate**, so plate boxes get NMS after the gate.
+
+New settings: `vehicle_gate`, `veh_conf`, `gate_fallback`, `refine`, `refine_below_px`, `use_tracker`,
+`vote_min` (detection group). New CLI flags: `--vehicle-gate`, `--veh-conf`, `--no-refine`, `--no-track`.
+Detections now carry `track_id`, `votes`, `vehicle` and `refined`.
 
 * Motorcycle, temporary-export and old five-digit plates are not modelled; free-zone support is
   code-table driven (`engine/free_zones.py`) and assumes you select the zone in Settings.
