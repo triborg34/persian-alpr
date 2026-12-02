@@ -103,6 +103,12 @@ File sources are paced at their native FPS instead of being drained, and EOF rew
 
 Set `ALPR_API_KEY` to require `X-API-Key` on API calls (the dashboard reads it from `VITE_API_KEY`).
 
+All other API calls need a signed-in user (`Authorization: Bearer <token>`, see §12b); the login
+screen itself uses `/api/auth/status`, `/api/auth/login` and — on a fresh install — `/api/auth/setup`.
+
+| `GET/POST` | `/api/auth/{status,login,setup,me,logout,password}` | sign in and manage your own password |
+| `GET/POST/PATCH/DELETE` | `/api/users[/{id}]` | user list and roles (admin only) |
+
 ---
 
 ## 3. Dashboard — `frontend/`
@@ -402,7 +408,10 @@ CLI can override them per run too.
 | `ALPR_DET_CONF` | `0.35` | *initial* detector threshold (the settings page overrides it at runtime) |
 | `ALPR_OCR_CONF` | `0.45` | *initial* OCR threshold (ditto) |
 | `ALPR_DEDUPE_S` | `45` | *initial* duplicate cooldown (ditto) |
-| `ALPR_API_KEY` | *(empty)* | require `X-API-Key` on API calls |
+| `ALPR_API_KEY` | *(empty)* | a machine client's `X-API-Key`, accepted alongside user logins |
+| `ALPR_JWT_SECRET` | random key in `data/jwt.key` | signs the login tokens (set it to keep sessions across containers) |
+| `ALPR_TOKEN_TTL` | `43200` | how long a login lasts, in seconds |
+| `ALPR_MIN_PASSWORD` | `8` | minimum password length |
 | `ALPR_DB` / `ALPR_SNAPSHOTS` | `data/alpr.db`, `data/snapshots` | storage paths |
 | `ALPR_MODELS` | `./models` | model directory |
 | `ALPR_MODEL_ZIP` | uupload `models.zip` bundle | URL used by `fetch_models.py --with-zip` |
@@ -556,6 +565,28 @@ dashboard showed a **404** for every snapshot while the row still existed in the
 * `imwrite_safe()` — encodes to JPEG in memory and writes through a binary handle, never through
   OpenCV's path handling;
 * `resolve_snapshot()` — legacy rows with Persian filenames still resolve, so old databases keep working.
+
+## 12b. Users and sign-in
+
+Every page except the login screen needs a signed-in user. **First run** opens «راه‌اندازی
+اولیه» and asks for the administrator (username, name, password ≥ 8); that form disappears the
+moment an account exists, so nobody can make themselves an admin later.
+
+* **Roles** — `admin` (مدیر) manages users, cameras, settings and backups; `operator` (اپراتور)
+  uses the dashboard, the history, the watchlist and the image test, and gets `403` on the rest.
+  The last remaining admin cannot be demoted, deleted or deactivated.
+* **Passwords** are stored as `scrypt$n$r$p$salt$hash` (`hashlib.scrypt`, n=2¹⁴) — no plaintext, no
+  third-party dependency, so the box stays installable offline.
+* **Sessions** are HS256 JWTs (`backend/auth.py`, written by hand with `hmac`) kept in the browser's
+  `localStorage` and sent as `Authorization: Bearer`. URLs the browser opens itself (snapshots, CSV,
+  PDF, backup) and the WebSocket handshake carry the same session as `?auth=` because they cannot
+  set a header. Every token embeds `users.token_ver`: changing a password or deactivating a user
+  bumps it and kills every session already handed out.
+* `ALPR_JWT_SECRET` (or `data/jwt.key`) signs the tokens; without it a restart logs everybody out.
+* Ten failed logins for one username inside five minutes answer `429` instead of guessing.
+
+Machine clients can keep using the older `X-API-Key: $ALPR_API_KEY` header instead of a login; it is
+accepted as an admin for the API only.
 
 ## 13. Limitations & attribution
 

@@ -1,11 +1,48 @@
 const API_KEY = import.meta.env.VITE_API_KEY || ''
-const H = API_KEY ? { 'X-API-Key': API_KEY } : {}
+const SESSION_KEY = 'alpr.session'
+
+/** The bearer token the login page stored; '' when nobody is signed in. */
+export const getToken = () => localStorage.getItem(SESSION_KEY) || ''
+export const setToken = (t) => (t ? localStorage.setItem(SESSION_KEY, t) : localStorage.removeItem(SESSION_KEY))
+export const clearToken = () => localStorage.removeItem(SESSION_KEY)
+
+/** 'auth:expired' is dispatched when the server rejects the session (HTTP 401). */
+const expired = () => {
+  clearToken()
+  window.dispatchEvent(new Event('auth:expired'))
+}
+
+function headers(extra = {}) {
+  const token = getToken()
+  return {
+    ...(API_KEY ? { 'X-API-Key': API_KEY } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extra,
+  }
+}
+
+/** A URL the browser opens itself (image, CSV, PDF, backup): the session rides in
+ *  the query string because a plain <img>/<a> cannot send an Authorization header. */
+const withSession = (url) => {
+  const t = getToken()
+  if (!t) return url
+  return url + (url.includes('?') ? '&' : '?') + 'auth=' + encodeURIComponent(t)
+}
 
 async function req(path, opts = {}) {
   const res = await fetch('/api' + path, {
     ...opts,
-    headers: { ...H, ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
+    headers: headers({
+      ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+      ...(opts.headers || {}),
+    }),
   })
+  if (res.status === 401) {
+    expired()
+    let msg = 'برای دسترسی باید وارد شوید'
+    try { msg = (await res.json()).detail || msg } catch { /* keep */ }
+    throw new Error(msg)
+  }
   if (!res.ok) {
     let msg = res.statusText
     try { msg = (await res.json()).detail || msg } catch { /* keep */ }
@@ -16,6 +53,19 @@ async function req(path, opts = {}) {
 
 export const api = {
   health: () => req('/health'),
+  authStatus: () => req('/auth/status'),
+  login: (username, password) =>
+    req('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
+  setupAdmin: (username, password, display_name) =>
+    req('/auth/setup', { method: 'POST', body: JSON.stringify({ username, password, display_name }) }),
+  me: () => req('/auth/me'),
+  logout: () => req('/auth/logout', { method: 'POST' }),
+  changePassword: (current, password) =>
+    req('/auth/password', { method: 'POST', body: JSON.stringify({ current, password }) }),
+  users: () => req('/users'),
+  addUser: (body) => req('/users', { method: 'POST', body: JSON.stringify(body) }),
+  updateUser: (id, body) => req(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteUser: (id) => req(`/users/${id}`, { method: 'DELETE' }),
   stats: () => req('/stats'),
   cameras: () => req('/cameras'),
   addCamera: (body) => req('/cameras', { method: 'POST', body: JSON.stringify(body) }),
@@ -36,24 +86,25 @@ export const api = {
   recognizeAnnotated: async (file) => {
     const fd = new FormData()
     fd.append('file', file)
-    const res = await fetch('/api/recognize/annotated', { method: 'POST', body: fd, headers: H })
+    const res = await fetch('/api/recognize/annotated', { method: 'POST', body: fd, headers: headers() })
     if (!res.ok) throw new Error('failed')
     return res.blob()
   },
-  exportUrl: (q = '') => '/api/detections/export.csv' + q,
-  pdfUrl: (q = '') => '/api/detections/pdf' + q,
-  backupUrl: (withDetections = false) => '/api/backup' + (withDetections ? '?with_detections=1' : ''),
+  exportUrl: (q = '') => withSession('/api/detections/export.csv' + q),
+  pdfUrl: (q = '') => withSession('/api/detections/pdf' + q),
+  backupUrl: (withDetections = false) =>
+    withSession('/api/backup' + (withDetections ? '?with_detections=1' : '')),
   restoreBackup: async (payload, mode = 'merge') => {
     const res = await fetch(`/api/backup/restore?mode=${mode}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...H },
+      headers: headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
     })
     const body = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(body.detail || 'بازگردانی انجام نشد')
     return body
   },
-  snapshotUrl: (name) => '/api/snapshots/' + encodeURIComponent(name),
+  snapshotUrl: (name) => withSession('/api/snapshots/' + encodeURIComponent(name)),
   detail: (id) => req(`/detections/${id}`),
   system: () => req('/system'),
   frames: (limit = 24, cameraId) =>
@@ -62,12 +113,13 @@ export const api = {
   settings: () => req('/settings'),
   saveSettings: (body) => req('/settings', { method: 'PUT', body: JSON.stringify(body) }),
   resetSettings: () => req('/settings/reset', { method: 'POST' }),
-  previewUrl: (id) => `/api/preview/${id}?t=${Date.now()}`,
+  previewUrl: (id) => withSession(`/api/preview/${id}?t=${Date.now()}`),
 }
 
 export function wsUrl() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${proto}://${location.host}/api/ws`
+  const t = getToken()
+  return `${proto}://${location.host}/api/ws` + (t ? '?auth=' + encodeURIComponent(t) : '')
 }
 
 export const PROVINCES = [

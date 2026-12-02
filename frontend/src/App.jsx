@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
-import { api, wsUrl, toFa } from './api'
+import { api, wsUrl, toFa, clearToken, getToken } from './api'
 import Dashboard from './pages/Dashboard.jsx'
 import Live from './pages/Live.jsx'
 import Detections from './pages/Detections.jsx'
@@ -10,6 +10,8 @@ import Sandbox from './pages/Sandbox.jsx'
 import DetectionDetail from './pages/DetectionDetail.jsx'
 import Settings from './pages/Settings.jsx'
 import Gallery from './pages/Gallery.jsx'
+import Login from './pages/Login.jsx'
+import Users from './pages/Users.jsx'
 
 const NAV = [
   { to: '/', label: 'داشبورد', icon: '▤' },
@@ -19,6 +21,7 @@ const NAV = [
   { to: '/cameras', label: 'دوربین‌ها', icon: '⛶' },
   { to: '/watchlist', label: 'لیست سفید / سیاه', icon: '⚑' },
   { to: '/sandbox', label: 'آزمایش تصویر', icon: '⇪' },
+  { to: '/users', label: 'کاربران', icon: '☰', admin: true },
   { to: '/settings', label: 'تنظیمات', icon: '⚙' },
 ]
 
@@ -29,6 +32,7 @@ const TITLES = {
   '/cameras': ['مدیریت دوربین‌ها', 'افزودن RTSP، HTTP، وبکم یا فایل ویدئویی'],
   '/watchlist': ['لیست سفید و سیاه', 'پلاک‌های مجاز و ممنوع برای هشدار آنی'],
   '/sandbox': ['آزمایش تصویر', 'بارگذاری عکس و بررسی خروجی موتور تشخیص'],
+  '/users': ['کاربران سامانه', 'افزودن کاربر، نقش‌ها و رمزها'],
   '/settings': ['تنظیمات', 'آستانه‌های تشخیص پلاک و حروف، و رفتار ثبت تردد'],
   '/gallery': ['گالری قاب کامل', 'همه تصاویر کامل لحظه تشخیص در یک نگاه'],
 }
@@ -41,6 +45,32 @@ export default function App() {
   const loc = useLocation()
   const [health, setHealth] = useState(null)
   const [live, setLive] = useState(false)
+  // undefined = still checking, null = signed out, object = signed in
+  const [me, setMe] = useState(undefined)
+
+  const checkSession = () => {
+    if (!getToken()) {
+      setMe(null)
+      return
+    }
+    api.me()
+      .then((r) => setMe(r?.user || null))
+      .catch(() => setMe(null))
+  }
+
+  useEffect(() => {
+    checkSession()
+    // any 401 clears the session and drops the user back on the login page
+    const onExpired = () => setMe(null)
+    window.addEventListener('auth:expired', onExpired)
+    return () => window.removeEventListener('auth:expired', onExpired)
+  }, [])
+
+  const logout = () => {
+    api.logout().catch(() => {})
+    clearToken()
+    setMe(null)
+  }
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => setHealth(null))
@@ -49,6 +79,8 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    // no socket until the session is known: the handshake carries the token
+    if (!me) return undefined
     let ws
     let retry
     const connect = () => {
@@ -65,9 +97,20 @@ export default function App() {
       clearTimeout(retry)
       ws?.close()
     }
-  }, [])
+  }, [me])
 
   const [title, sub] = titleFor(loc.pathname)
+
+  if (me === undefined) {
+    return (
+      <div className="login-wrap">
+        <div className="muted">در حال بررسی نشست…</div>
+      </div>
+    )
+  }
+  if (!me) return <Login onLogin={setMe} />
+
+  const isAdmin = me.role === 'admin'
 
   return (
     <div className="shell">
@@ -79,7 +122,7 @@ export default function App() {
             <div className="brand-sub">Persian ANPR · v1.0</div>
           </div>
         </div>
-        {NAV.map((n) => (
+        {NAV.filter((n) => !n.admin || isAdmin).map((n) => (
           <NavLink
             key={n.to}
             to={n.to}
@@ -94,6 +137,15 @@ export default function App() {
           موتور: YOLO + CRNN · ONNX
           <br />
           {health ? `مدل‌ها بارگذاری شد` : 'در حال اتصال…'}
+          <div className="who">
+            <div>
+              <div style={{ color: 'var(--text)' }}>{me.display_name || me.username}</div>
+              <div className="muted" style={{ fontSize: 11 }}>
+                {me.role === 'admin' ? 'مدیر سامانه' : 'اپراتور'}
+              </div>
+            </div>
+            <button className="btn sm" onClick={logout}>خروج</button>
+          </div>
         </div>
       </aside>
 
@@ -130,6 +182,7 @@ export default function App() {
           <Route path="/sandbox" element={<Sandbox />} />
           <Route path="/detection/:id" element={<DetectionDetail />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/users" element={isAdmin ? <Users me={me} /> : <Dashboard />} />
           <Route path="/gallery" element={<Gallery />} />
         </Routes>
       </main>

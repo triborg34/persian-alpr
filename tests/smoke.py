@@ -419,6 +419,84 @@ def test_settings() -> None:
     check("unknown spec key ignored", set(SPEC).issuperset(clamped))
 
 
+def test_auth() -> None:
+    print("users + login tokens")
+    import tempfile
+
+    from backend import db as _db
+
+    saved_path = _db.DB_PATH
+    _db.use_path(tempfile.mktemp(suffix=".db"))
+    try:
+        from backend import auth
+
+        check("no users on a fresh install", auth.user_count() == 0)
+        admin = auth.create_user("admin", "admin12345", "admin", "مدیر")
+        check("admin created", admin["role"] == "admin" and auth.user_count() == 1)
+        check("password is not stored in clear",
+              "admin12345" not in str(_db.one("SELECT pass_hash FROM users")), "hash only")
+        check("login ok", bool(auth.authenticate("admin", "admin12345")))
+        check("wrong password rejected", auth.authenticate("admin", "nope") is None)
+        check("unknown user rejected", auth.authenticate("ghost", "admin12345") is None)
+        check("case-insensitive username", bool(auth.authenticate("ADMIN", "admin12345")))
+
+        # token round trip, tamper and expiry
+        token = auth.make_token(admin)
+        check("token decodes", (auth.decode_token(token) or {}).get("sub") == "admin")
+        check("token maps to the user", (auth.user_from_token(token) or {}).get("username") == "admin")
+        head, body, sig = token.split(".")
+        check("tampered token rejected", auth.decode_token(f"{head}.{body}.{sig[:-2]}xx") is None)
+        check("expired token rejected", auth.decode_token(auth.make_token(admin, ttl=-10)) is None)
+        short = auth.make_token(admin, ttl=-1)
+        check("expired token does not resolve", auth.user_from_token(short) is None)
+
+        # a password change voids every token handed out before it
+        auth.set_password(admin["id"], "n3wPassword!")
+        check("old token dead after password change", auth.user_from_token(token) is None)
+        check("old password no longer works", auth.authenticate("admin", "admin12345") is None)
+        check("new password works", bool(auth.authenticate("admin", "n3wPassword!")))
+
+        # roles and deactivation
+        op = auth.create_user("reza", "rezapass123", "operator", "رضا")
+        check("operator role stored", op["role"] == "operator")
+        op_token = auth.make_token(op)
+        check("operator token works", auth.user_from_token(op_token) is not None)
+        auth.update_user(op["id"], active=False)
+        check("deactivated user cannot log in", auth.authenticate("reza", "rezapass123") is None)
+        check("deactivated user token is dead", auth.user_from_token(op_token) is None)
+        auth.update_user(op["id"], active=True)
+
+        # the last admin cannot lock the system out
+        for fn, why in (
+            (lambda: auth.update_user(admin["id"], role="operator"), "demote the only admin"),
+            (lambda: auth.delete_user(admin["id"]), "delete the only admin"),
+        ):
+            try:
+                fn()
+                check(f"refuses to {why}", False, "it went through")
+            except ValueError:
+                check(f"refuses to {why}", True)
+        auth.create_user("second", "second12345", "admin", "مدیر دوم")
+        check("two admins can exist", auth._admin_count() == 2)
+
+        # validation
+        for bad, why in (
+            (lambda: auth.create_user("x", "longpassword"), "short username"),
+            (lambda: auth.create_user("ok_name", "short"), "short password"),
+            (lambda: auth.create_user("admin", "admin12345"), "duplicate username"),
+            (lambda: auth.create_user("bad name!", "longpassword"), "username with a space"),
+        ):
+            try:
+                bad()
+                check(f"rejects {why}", False, "it went through")
+            except ValueError:
+                check(f"rejects {why}", True)
+        check("role labels in Persian", auth.ROLE_LABELS["admin"] == "مدیر")
+        check("hash format carries its cost", _db.one("SELECT pass_hash AS h FROM users")["h"].startswith("scrypt$"))
+    finally:
+        _db.use_path(saved_path)
+
+
 def test_rich_detection_columns() -> None:
     print("rich detection columns (area / vehicle / votes)")
     import tempfile
@@ -794,6 +872,7 @@ if __name__ == "__main__":
     test_settings()
     test_freezones()
     test_freezone_image()
+    test_auth()
     test_canonical_and_models()
     test_plate_data()
     test_tracker()

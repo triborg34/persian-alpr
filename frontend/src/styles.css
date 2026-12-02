@@ -519,3 +519,26 @@ code {
   font-size: 11px; color: var(--muted, #8fa3b3); text-align: center;
 }
 .pi-dot { margin: 0 4px; }
+
+/* ------------------------------------------------------- sign in / users */
+.login-wrap {
+  min-height: 100vh; display: grid; place-items: center; padding: 24px;
+  background: radial-gradient(1100px 520px at 50% -8%, rgba(20, 184, 166, 0.10), transparent 60%);
+}
+.login-card {
+  width: min(420px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 24px;
+  background: linear-gradient(180deg, var(--panel), var(--panel-2));
+  border: 1px solid var(--line); border-radius: var(--radius);
+}
+.login-brand { display: flex; align-items: center; gap: 10px; }
+.login-title { font-size: 17px; font-weight: 700; margin-top: 4px; }
+.login-sub { color: var(--muted); font-size: 12.5px; line-height: 1.85; }
+.who {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line);
+}
+.ok {
+  color: #7ee2b8; background: rgba(62, 207, 142, 0.10);
+  border: 1px solid rgba(62, 207, 142, 0.3);
+  padding: 9px 12px; border-radius: 9px; font-size: 12.5px; margin-bottom: 12px;
+}

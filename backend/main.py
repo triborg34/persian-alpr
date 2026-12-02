@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend import db
+from backend import auth, db
 from backend.cameras import CameraManager, bus
 from backend.settings import store as settings_store
 from engine import ALPREngine, imwrite_safe, parse_plate, resolve_snapshot, safe_filename
@@ -136,9 +136,217 @@ app.add_middleware(
 )
 
 
-def guard(request_key: Optional[str]) -> None:
-    if API_KEY and request_key != API_KEY:
-        raise HTTPException(status_code=401, detail="invalid API key")
+# ---------------------------------------------------------------- authentication
+# Open without a token: the login handshake itself, the health probe the load
+# balancer uses, and everything that is not the API (the SPA, its assets).
+PUBLIC_PATHS = {
+    "/api/health",
+    "/api/auth/status",
+    "/api/auth/login",
+    "/api/auth/setup",
+}
+
+# An operator may read everything but change nothing structural: settings,
+# cameras, backups and the user list belong to the admin.
+ADMIN_ONLY_PREFIXES = ("/api/users",)
+ADMIN_ONLY_WRITES = ("/api/settings", "/api/cameras", "/api/backup/restore")
+
+
+def _needs_admin(request) -> bool:
+    path = request.url.path
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return any(path.startswith(p) for p in ADMIN_ONLY_PREFIXES)
+    if any(path.startswith(p) for p in ADMIN_ONLY_PREFIXES):
+        return True
+    return any(path.startswith(p) for p in ADMIN_ONLY_WRITES)
+
+
+@app.middleware("http")
+async def auth_guard(request, call_next):
+    """Require a valid token (or the legacy ALPR_API_KEY) on every API call."""
+    path = request.url.path
+    if request.method == "OPTIONS" or not path.startswith("/api") or path in PUBLIC_PATHS:
+        return await call_next(request)
+
+    if API_KEY and request.headers.get("x-api-key") == API_KEY:
+        request.state.user = {"username": "api-key", "role": "admin", "display_name": "API key"}
+        return await call_next(request)
+
+    user = auth.user_from_request(request)
+    if not user:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "برای دسترسی باید وارد شوید"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if _needs_admin(request) and user.get("role") != "admin":
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "این بخش فقط برای مدیر سامانه است"},
+        )
+    request.state.user = user
+    return await call_next(request)
+
+
+# Login throttling: 10 failures per username inside 5 minutes is plenty for the
+# typo case and stops a script guessing passwords against the gate network.
+_FAILS: dict[str, list[float]] = {}
+FAIL_LIMIT, FAIL_WINDOW = 10, 300.0
+
+
+def _throttle_check(username: str) -> None:
+    now = time.time()
+    hits = [t for t in _FAILS.get(username, []) if now - t < FAIL_WINDOW]
+    _FAILS[username] = hits
+    if len(hits) >= FAIL_LIMIT:
+        raise HTTPException(429, "تلاش‌های ناموفق زیاد بود؛ چند دقیقه بعد دوباره امتحان کنید")
+
+
+def _throttle_hit(username: str) -> None:
+    _FAILS.setdefault(username, []).append(time.time())
+
+
+def _session(user: dict) -> dict:
+    return {
+        "token": auth.make_token(user),
+        "expires_in": auth.TOKEN_TTL,
+        "user": user,
+    }
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class SetupIn(BaseModel):
+    username: str
+    password: str
+    display_name: str = ""
+
+
+class PasswordIn(BaseModel):
+    current: str = ""
+    password: str
+
+
+class UserIn(BaseModel):
+    username: str = ""
+    password: str = ""
+    role: str = "operator"
+    display_name: str = ""
+    active: Optional[bool] = None
+
+
+# ------------------------------------------------------------------ auth API
+@app.get("/api/auth/status")
+def auth_status() -> dict:
+    """Whether the app has an account yet (first run shows «ساخت مدیر»)."""
+    count = auth.user_count()
+    return {"setup_required": count == 0, "users": count}
+
+
+@app.post("/api/auth/setup")
+def auth_setup(body: SetupIn) -> dict:
+    """Create the first admin — only while there is no account at all."""
+    if auth.user_count() > 0:
+        raise HTTPException(400, "سامانه قبلاً راه‌اندازی شده است")
+    try:
+        user = auth.create_user(body.username, body.password, "admin", body.display_name)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return _session(user)
+
+
+@app.post("/api/auth/login")
+def auth_login(body: LoginIn) -> dict:
+    _throttle_check(body.username)
+    user = auth.authenticate(body.username, body.password)
+    if not user:
+        _throttle_hit(body.username)
+        raise HTTPException(401, "نام کاربری یا رمز عبور نادرست است")
+    _FAILS.pop(body.username, None)
+    return _session(user)
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request) -> dict:
+    return {"user": getattr(request.state, "user", None) or auth.user_from_request(request)}
+
+
+@app.post("/api/auth/password")
+def auth_password(body: PasswordIn, request: Request) -> dict:
+    """Change your own password; every other session of yours stops working."""
+    user = getattr(request.state, "user", None) or {}
+    uid = user.get("id")
+    if not uid:
+        raise HTTPException(401, "برای دسترسی باید وارد شوید")
+    if not auth.authenticate(user["username"], body.current):
+        raise HTTPException(400, "رمز فعلی درست نیست")
+    try:
+        auth.set_password(int(uid), body.password)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return _session(auth.get_user(int(uid)))
+
+
+@app.post("/api/auth/logout")
+def auth_logout() -> dict:
+    """The token is not stored server-side; the browser drops it."""
+    return {"ok": True}
+
+
+@app.get("/api/users")
+def users_list() -> list:
+    return [_with_role_label(u) for u in auth.list_users()]
+
+
+def _with_role_label(user: dict) -> dict:
+    return {**user, "role_label": auth.ROLE_LABELS.get(user.get("role", ""), user.get("role", ""))}
+
+
+@app.post("/api/users")
+def users_create(body: UserIn) -> dict:
+    try:
+        user = auth.create_user(body.username, body.password, body.role or "operator", body.display_name)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return _with_role_label(user)
+
+
+@app.patch("/api/users/{uid}")
+def users_update(uid: int, body: UserIn, request: Request) -> dict:
+    fields: dict = {}
+    if body.role:
+        fields["role"] = body.role
+    if body.active is not None:
+        fields["active"] = body.active
+    if body.display_name:
+        fields["display_name"] = body.display_name
+    if body.password:
+        fields["password"] = body.password
+    me = getattr(request.state, "user", None) or {}
+    if me.get("id") == uid and fields.get("active") is False:
+        raise HTTPException(400, "حساب خودتان را نمی‌توانید غیرفعال کنید")
+    if me.get("id") == uid and fields.get("role") not in (None, "admin"):
+        raise HTTPException(400, "نقش خودتان را نمی‌توانید تغییر دهید")
+    try:
+        user = auth.update_user(uid, **fields)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return _with_role_label(user)
+
+
+@app.delete("/api/users/{uid}")
+def users_delete(uid: int, request: Request) -> dict:
+    me = getattr(request.state, "user", None) or {}
+    if me.get("id") == uid:
+        raise HTTPException(400, "حساب خودتان را نمی‌توانید حذف کنید")
+    try:
+        auth.delete_user(uid)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"ok": True}
 
 
 # --------------------------------------------------------------------- models
@@ -876,8 +1084,22 @@ def del_watch(wid: int) -> dict:
 
 
 # ------------------------------------------------------------------ websocket
+def async_qp(websocket: WebSocket) -> str:
+    """?auth= or ?token= on a WebSocket handshake (API-key clients)."""
+    for key in ("auth", "token"):
+        value = websocket.query_params.get(key)
+        if value:
+            return value
+    return ""
+
+
 @app.websocket("/api/ws")
 async def ws(websocket: WebSocket):
+    # A browser WebSocket cannot send an Authorization header, so the token rides
+    # in the query string: ws://host/api/ws?token=...
+    if not (auth.user_from_request(websocket) or (API_KEY and async_qp(websocket) == API_KEY)):
+        await websocket.close(code=4401)
+        return
     await websocket.accept()
     q: asyncio.Queue = asyncio.Queue(maxsize=200)
     loop = asyncio.get_running_loop()

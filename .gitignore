@@ -23,6 +23,10 @@ data/alpr.db
 data/alpr.db-*
 data/snapshots/
 data/*.mp4
+# signing key for login tokens: never commit it, or everybody's sessions are forgeable
+data/jwt.key
+data/*.key
+data/*.pem
 
 # local dev scratch
 shots/

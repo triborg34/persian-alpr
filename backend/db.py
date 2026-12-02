@@ -66,6 +66,18 @@ CREATE TABLE IF NOT EXISTS watchlist (
     created_at TEXT NOT NULL,
     UNIQUE(plate, list_type)
 );
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT,
+    role TEXT NOT NULL DEFAULT 'operator',   -- admin | operator
+    pass_hash TEXT NOT NULL,                 -- scrypt$n$r$p$salt$hash
+    active INTEGER NOT NULL DEFAULT 1,
+    token_ver INTEGER NOT NULL DEFAULT 1,    -- bumped to invalidate old tokens
+    created_at TEXT NOT NULL,
+    last_login TEXT
+);
 """
 
 
