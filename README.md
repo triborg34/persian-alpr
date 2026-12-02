@@ -474,12 +474,14 @@ sometimes returns it without the letter (`7759333`); both shapes are accepted.
 letter where it confused a glyph (`7759333` → `77ع59333`) or drops a digit. So the engine reads the
 crop once, and when that read is not a legal layout (or a zone is selected) it cuts the crop in half
 and reads each line on its own, keeping the best decode: a clean 5-digit serial + zone code wins over
-the whole-crop read. The strips overlap by 10 % so a character sitting on the cut survives. This is
-automatic, no setting — the crop only has to be two-line shaped (aspect ≤ 3.4, a national strip is
-~4.5:1). On the sample in the README the whole crop gives `77د9333`, the top line + `chars_v26`
-gives exactly `7759333`; with the default Platrix CRNN the same 100 px-wide thumbnail loses one
-digit, so a clean read needs either a sharper frame or **تنظیمات → مدل خواندن حروف (OCR) =
-CharsV26**.
+the whole-crop read. The strips overlap by 10 % so a character sitting on the cut survives, and the
+plate's own black border is trimmed first — `plate_det_model` keeps one border pixel that `plate_yolo`
+drops, and the CRNN reads that edge as a `1` (`17759333` / `77593331`) — so the result no longer
+depends on which detector cropped the plate. This is automatic, no setting; the crop only has to be
+two-line shaped (aspect ≤ 3.4, a national strip is ~4.5:1). On the sample below both detectors give
+exactly `7759333` with `chars_v26`. With the default Platrix CRNN the same 100 px-wide thumbnail
+loses one digit on the top line itself (`77د9333`), so a clean read needs either a sharper frame or
+**تنظیمات → مدل خواندن حروف (OCR) = CharsV26**.
 Arvand (اروند) uses the published codes:
 
 | Code | Type |

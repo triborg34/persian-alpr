@@ -264,6 +264,40 @@ def test_freezones() -> None:
     check("national still national", n["plate_type"] == "national" and n["province"] == "خوزستان", n["province"])
 
 
+def test_freezone_image() -> None:
+    """The two-line Arvand sample reads its serial, whichever detector crops it.
+
+    plate_det_model kept one pixel of the plate's black frame that plate_yolo
+    dropped, the CRNN read that edge as a letter/digit and the whole-crop read
+    came out 77ع59333 / 77593331. Both detectors must give 7759333 now.
+    """
+    print("free zone image (two-line crop)")
+    path = os.path.join(ROOT, "samples", "freezone", "arvand-sample.jpg")
+    if not os.path.exists(path) or not os.path.exists(os.path.join(ROOT, "models", "chars_best_v26.onnx")):
+        print("  (sample or chars_v26 model missing, skipping)")
+        return
+    from engine import model_registry
+
+    img = cv2.imread(path)
+    for det in (model_registry.DEFAULT_DETECTOR, "yolo11_plate"):
+        if not model_registry.detector_available(det)[0]:
+            print(f"  ({det} not present, skipping)")
+            continue
+        eng = ALPREngine(os.path.join(ROOT, "models"), det_model=det)
+        if not eng.set_ocr_model("chars_v26"):
+            print("  (chars_v26 not loadable, skipping)")
+            return
+        dets, ms = eng.process_frame(img, freezone="arvand")
+        text = dets[0].plate if dets else ""
+        check(f"{det}: two-line arvand reads 7759333", text == "7759333", text or "no detection")
+        if dets:
+            d = dets[0]
+            check(f"{det}: arvand classified", d.parsed.get("plate_type") == "freezone", d.parsed.get("plate_type"))
+            check(f"{det}: arvand in خوزستان/اهواز", d.parsed.get("province") == "خوزستان" and d.parsed.get("area") == "اهواز",
+                  f"{d.parsed.get('province')}/{d.parsed.get('area')}")
+        check(f"{det}: two-line read stays fast", ms < 1500, f"{ms} ms")
+
+
 def test_tracker() -> None:
     print("tracker + multi-frame voting")
     from engine.tracker import PlateTracker, Track
@@ -706,6 +740,7 @@ if __name__ == "__main__":
     test_storage()
     test_settings()
     test_freezones()
+    test_freezone_image()
     test_canonical_and_models()
     test_plate_data()
     test_tracker()
