@@ -22,6 +22,9 @@ from PIL import Image, ImageDraw, ImageFont
 from . import jalali
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+# Bumped when the PDF layout/writer changes; /api/system reports it so a
+# running instance can be told apart from an old one.
+FORMAT_VERSION = 2
 PAGE_W, PAGE_H = 1240, 1754
 MARGIN = 52
 DPI = 150
@@ -279,12 +282,17 @@ def _draw_footer(draw, page: int, pages: int, total: int, made: str) -> None:
          font(14), INK_SOFT, anchor="lm")
 
 
-def build_pages(
+def iter_pages(
     items: Sequence[Dict[str, Any]],
     people: Dict[str, Dict[str, Any]] | None = None,
     meta: Dict[str, Any] | None = None,
-) -> List[Image.Image]:
-    """Render the rows into page images (A4 at 150 dpi), one per page."""
+):
+    """Yield the pages one at a time.
+
+    A page is 1240x1754 RGB, ~6.5 MB in memory. Holding every page of a 5000-row
+    export at once took 1.6 GB and ended in a MemoryError — a bare 500 on the
+    export. Building and writing one page at a time keeps the peak at one page.
+    """
     meta = dict(meta or {})
     people = people or {}
     total = len(items)
@@ -295,7 +303,6 @@ def build_pages(
     made = "ساخته‌شده در " + jalali.format_datetime(datetime.now())
     meta.setdefault("title", "تاریخچه تردد")
 
-    images: List[Image.Image] = []
     for p in range(pages):
         img, draw = _new_page()
         _draw_header(draw, meta, p + 1, pages)
@@ -309,26 +316,85 @@ def build_pages(
             _rtl(draw, (PAGE_W // 2, HEADER_H + 120), "ترددی با این فیلترها ثبت نشده است",
                  font(22), INK_SOFT, anchor="mm")
         _draw_footer(draw, p + 1, pages, total, made)
-        images.append(img)
-    return images
+        yield img
+
+
+def build_pages(
+    items: Sequence[Dict[str, Any]],
+    people: Dict[str, Dict[str, Any]] | None = None,
+    meta: Dict[str, Any] | None = None,
+) -> List[Image.Image]:
+    """Render the rows into page images (A4 at 150 dpi), one per page."""
+    return list(iter_pages(items, people, meta))
 
 
 def build_pdf(
     items: Sequence[Dict[str, Any]],
     people: Dict[str, Dict[str, Any]] | None = None,
     meta: Dict[str, Any] | None = None,
+    dpi: int = DPI,
+    quality: int = 80,
 ) -> bytes:
-    """Render the detection rows into a multi-page A4 PDF and return its bytes."""
+    """Render the detection rows into a multi-page A4 PDF and return its bytes.
+
+    Written by hand rather than through Pillow's PDF writer, for two reasons a
+    history export hits immediately: each page is embedded as a JPEG (a 5000-row
+    report is a few MB instead of 38 MB of flate images), and the pages are
+    produced and written one at a time, so peak memory is a single page instead
+    of every page of the report at once.
+    """
     meta = dict(meta or {})
     meta.setdefault("title", "تاریخچه تردد")
-    images = build_pages(items, people, meta)
-    buf = io.BytesIO()
-    images[0].save(
-        buf,
-        format="PDF",
-        save_all=len(images) > 1,
-        append_images=images[1:],
-        resolution=DPI,
-        title=meta.get("title") or "detections",
+
+    out = io.BytesIO()
+    # The binary comment tells tools the file is not text; without a header line
+    # readers complain "invalid pdf header" even when the body parses.
+    out.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets: Dict[int, int] = {}
+
+    def write(oid: int, body: bytes) -> None:
+        offsets[oid] = out.tell()
+        out.write(b"%d 0 obj\n" % oid)
+        out.write(body)
+        out.write(b"\nendobj\n")
+
+    # Points, not pixels: 1240 px at 150 dpi is an A4 page (595 x 842 pt).
+    page_w = PAGE_W * 72.0 / dpi
+    page_h = PAGE_H * 72.0 / dpi
+    kids: List[int] = []
+    for i, page in enumerate(iter_pages(items, people, meta)):
+        buf = io.BytesIO()
+        page.convert("RGB").save(buf, "JPEG", quality=quality)
+        jpeg = buf.getvalue()
+        page_id, content_id, image_id = 3 + 3 * i, 4 + 3 * i, 5 + 3 * i
+        write(
+            image_id,
+            b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB "
+            b"/BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n"
+            % (PAGE_W, PAGE_H, len(jpeg)) + jpeg + b"\nendstream",
+        )
+        content = b"q %d 0 0 %d 0 0 cm /Im0 Do Q" % (PAGE_W, PAGE_H)
+        write(content_id, b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
+        write(
+            page_id,
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] "
+            b"/Resources << /XObject << /Im0 %d 0 R >> >> /Contents %d 0 R >>"
+            % (page_w, page_h, image_id, content_id),
+        )
+        kids.append(page_id)
+
+    write(
+        2,
+        b"<< /Type /Pages /Count %d /Kids [%s] >>"
+        % (len(kids), b" ".join(b"%d 0 R" % k for k in kids)),
     )
-    return buf.getvalue()
+    write(1, b"<< /Type /Catalog /Pages 2 0 R >>")
+
+    size = max(offsets) + 1
+    xref_at = out.tell()
+    out.write(b"xref\n0 %d\n" % size)
+    out.write(b"0000000000 65535 f \n")
+    for oid in range(1, size):
+        out.write(b"%010d 00000 n \n" % offsets[oid])
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (size, xref_at))
+    return out.getvalue()

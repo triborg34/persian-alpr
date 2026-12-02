@@ -780,11 +780,33 @@ def _parse_bbox(raw) -> list | None:
         return None
 
 
+def _git_commit() -> str:
+    """Short hash of the checkout the server runs from ("unknown" in a wheel)."""
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    try:
+        head = open(os.path.join(root, ".git", "HEAD"), encoding="ascii").read().strip()
+        if head.startswith("ref:"):
+            ref = head.split(":", 1)[1].strip()
+            path = os.path.join(root, ".git", ref)
+            head = open(path, encoding="ascii").read().strip() if os.path.exists(path) else head
+        return head[:12] or "unknown"
+    except Exception:
+        return "unknown"
+
+
 @app.get("/api/system")
 def system() -> dict:
     from backend import sysinfo
+    from engine import pdf_report
 
     payload = sysinfo.snapshot(os.path.dirname(os.path.abspath(db.DB_PATH)))
+    # Which code is actually running: an instance started before an update cannot
+    # be told apart from a fixed one without this.
+    payload["build"] = {
+        "commit": _git_commit(),
+        "pdf_report": getattr(pdf_report, "FORMAT_VERSION", 0),
+        "pdf_shaper": getattr(pdf_report, "SHAPER", "?"),
+    }
     payload["cameras"] = [
         w.snapshot_state() for w in (manager.workers.values() if manager else [])
     ]

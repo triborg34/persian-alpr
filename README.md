@@ -526,6 +526,25 @@ is not cut in half, so its letter and province stay exactly as read.
 Other zones' temporary-import codes (Kish 21, Qeshm 25, Maku 47, Aras 58, Anzali 69, Chabahar 81) come
 from the RAHVAR directive and are included.
 
+## 11b. The PDF export (why it is written by hand)
+
+`/api/detections/pdf` renders A4 pages with Pillow and then assembles the PDF itself instead of
+letting Pillow write it:
+
+* **Memory.** Pillow's writer needs every page at once. One page is 1240×1754 RGB (~6.5 MB), so a
+  5000-row history (167 pages) took 1.6 GB and ended in `MemoryError` — the export answered a bare
+  `500`. Pages are now built one at a time and written immediately: peak RSS ~160 MB, 100 pages of
+  3000 rows in ~4 s.
+* **Size.** Each page is embedded as a JPEG (quality 80) rather than a flate-compressed raw bitmap.
+* **No libraqm, no crash.** `draw.text(direction=...)` needs libraqm; without it every page raised
+  `direction requires libraqm`. The shaper is detected once: raqm, else `arabic_reshaper` + `bidi`,
+  else plain text — an unshaped report instead of an error.
+* **Errors are visible.** A failing export logs its traceback and answers
+  `{"detail": "ساخت PDF ناموفق بود: <Exception>: <message>"}`.
+
+`/api/system` reports `build.commit`, `build.pdf_report` (`2` = this writer) and `build.pdf_shaper`,
+so you can tell whether the instance you are looking at is the one you just updated.
+
 ## 12. Snapshot filenames (why they are ASCII)
 
 Files used to be named with the plate itself, e.g. `..._42د61613_1.jpg`. OpenCV's `cv2.imwrite()`
