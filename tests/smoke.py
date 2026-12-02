@@ -639,6 +639,17 @@ def test_pdf_report() -> None:
     check("pdf has every page", len(re.findall(rb"/Count\s+(\d+)", build_pdf([row(i) for i in range(75)], {}, {}))) == 1,
           "one page tree")
 
+    # A Pillow built without libraqm used to 500 the export ("direction requires
+    # libraqm"); the report must still come out, unshaped rather than missing.
+    import engine.pdf_report as pdf_mod
+
+    keep = (pdf_mod.RAQM, pdf_mod.SHAPER)
+    try:
+        pdf_mod.RAQM, pdf_mod.SHAPER = False, "none"
+        check("pdf builds without libraqm", build_pdf([row(i) for i in range(3)], {}, {})[:5] == b"%PDF-")
+    finally:
+        pdf_mod.RAQM, pdf_mod.SHAPER = keep
+
     # the plate must be drawn as two digit groups with the letter between them:
     # measure the ink columns instead of trusting the string order.
     import numpy as np

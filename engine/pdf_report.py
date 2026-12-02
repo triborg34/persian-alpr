@@ -41,6 +41,27 @@ RED_BG = (250, 231, 231)
 
 _FONT_CACHE: Dict[tuple, ImageFont.FreeTypeFont] = {}
 
+# Persian shaping needs libraqm. Pillow wheels usually bundle it, but a Linux or
+# pyenv build without it raises "direction requires libraqm" inside draw.text,
+# which turned every PDF export into a 500. Fall back to arabic_reshaper + bidi
+# when they are installed, and to plain text (unshaped but rendered) otherwise —
+# a report the operator can read beats an error page.
+try:
+    from PIL import features as _pil_features
+
+    RAQM = bool(_pil_features.check("raqm"))
+except Exception:  # pragma: no cover - very old Pillow
+    RAQM = False
+try:
+    import arabic_reshaper as _reshaper
+    from bidi.algorithm import get_display as _get_display
+
+    SHAPER = "reshaper" if not RAQM else "raqm"
+except Exception:
+    _reshaper = None
+    _get_display = None
+    SHAPER = "raqm" if RAQM else "none"
+
 
 def _font_path(bold: bool) -> str | None:
     name = "Vazirmatn-Bold.ttf" if bold else "Vazirmatn-Regular.ttf"
@@ -83,11 +104,19 @@ def _fa(text: Any) -> str:
 
 def _rtl(draw: ImageDraw.ImageDraw, xy, text, f, fill, anchor="rm"):
     """Draw shaped RTL Persian text; libraqm needs an explicit base direction."""
-    draw.text(xy, text, font=f, fill=fill, anchor=anchor, direction="rtl", language="fa")
+    if RAQM:
+        draw.text(xy, text, font=f, fill=fill, anchor=anchor, direction="rtl", language="fa")
+    elif _reshaper is not None:
+        draw.text(xy, _get_display(_reshaper.reshape(str(text))), font=f, fill=fill, anchor=anchor)
+    else:
+        draw.text(xy, str(text), font=f, fill=fill, anchor=anchor)
 
 
 def _ltr(draw: ImageDraw.ImageDraw, xy, text, f, fill, anchor="mm"):
-    draw.text(xy, text, font=f, fill=fill, anchor=anchor, direction="ltr")
+    if RAQM:
+        draw.text(xy, text, font=f, fill=fill, anchor=anchor, direction="ltr")
+    else:
+        draw.text(xy, str(text), font=f, fill=fill, anchor=anchor)
 
 
 # ---------------------------------------------------------------------- pages
@@ -153,8 +182,10 @@ def _cell_text(key: str, item: Dict[str, Any], person: Dict[str, Any] | None) ->
             return name.strip() or "—"
         return "—"
     if key == "conf":
-        c = item.get("ocr_conf")
-        return _fa(f"{round(float(c) * 100)}٪") if c is not None else "—"
+        try:
+            return _fa(f"{round(float(item.get('ocr_conf')) * 100)}٪")
+        except (TypeError, ValueError):  # a row imported with an empty/odd conf
+            return "—"
     return ""
 
 
@@ -236,7 +267,7 @@ def _draw_plate(draw, left: int, mid: int, width: int, item: Dict[str, Any]) -> 
                   _fa(item.get("part2") or "")):
         if not piece:
             continue
-        draw.text((x, mid), piece, font=f, fill=INK, anchor="lm", direction="ltr")
+        _ltr(draw, (x, mid), piece, f, INK, anchor="lm")
         x += f.getlength(piece) + 5
 
 

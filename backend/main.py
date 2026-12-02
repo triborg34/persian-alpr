@@ -5,6 +5,7 @@ import asyncio
 import csv
 import io
 import json
+import logging
 import os
 import threading
 import time
@@ -660,15 +661,23 @@ def export_pdf(
     """
     from backend import pdf_route_meta
 
-    items = db.query_detections(
-        plate, camera_id, province, list_match, date_from, date_to,
-        min(max(limit, 1), 20000), 0, area,
-    )
-    from engine.pdf_report import build_pdf
+    try:
+        items = db.query_detections(
+            plate, camera_id, province, list_match, date_from, date_to,
+            min(max(limit, 1), 20000), 0, area,
+        )
+        from engine.pdf_report import build_pdf
 
-    data = build_pdf(items, db.watch_map(), pdf_route_meta.filters_text(
-        plate, camera_id, province, area, list_match, date_from, date_to
-    ))
+        data = build_pdf(items, db.watch_map(), pdf_route_meta.filters_text(
+            plate, camera_id, province, area, list_match, date_from, date_to
+        ))
+    except Exception as exc:  # a broken report must say why, not just 500
+        logging.exception("pdf export failed (rows=%s)", locals().get("items", "?"))
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"ساخت PDF ناموفق بود: {type(exc).__name__}: {exc}"},
+            headers={"X-PDF-Error": type(exc).__name__},
+        )
     fname = "detections-" + pdf_route_meta.stamp() + ".pdf"
     return Response(
         data,
