@@ -68,6 +68,9 @@ def main() -> int:
     ap.add_argument("--zone", default=os.environ.get("ALPR_ZONE", "national"),
                     help="free trade zone whose plates to accept: national (default), "
                          "arvand, kish, qeshm, maku, aras, anzali, chabahar")
+    ap.add_argument("--no-auto-zone", action="store_true",
+                    help="do not read a letter-less plate as a free-zone plate unless --zone names it "
+                         "(ALPR_ZONE_AUTO=0 does the same)")
     ap.add_argument("--vehicle-gate", action="store_true", help="detect cars first, then plates inside them")
     ap.add_argument("--region", default=os.environ.get("ALPR_REGION", ""),
                     help="only read plates inside this region: normalized polygon "
@@ -107,6 +110,7 @@ def main() -> int:
         refine=not args.no_refine,
         region=region_pts,
         freezone=args.zone,
+        auto_zone=not args.no_auto_zone and os.environ.get("ALPR_ZONE_AUTO", "1") != "0",
     )
     from engine.tracker import PlateTracker
 

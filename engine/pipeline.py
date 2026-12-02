@@ -60,7 +60,7 @@ def inset_crop(crop: np.ndarray, fx: float = 0.02, fy: float = 0.02) -> np.ndarr
     return crop[dy : h - dy, dx : w - dx]
 
 
-def plate_read_score(read, freezone: str | None) -> tuple[float, float]:
+def plate_read_score(read, freezone: str | None, auto_zone: bool = False) -> tuple[float, float]:
     """How much a decode looks like a real plate; compared as a tuple.
 
     4  a free-zone serial + a zone code of the selected zone (7759333 @ اروند)
@@ -74,7 +74,7 @@ def plate_read_score(read, freezone: str | None) -> tuple[float, float]:
     if not read.text:
         return (0.0, 0.0)
     zone_mode = bool(freezone and freezone != "national")
-    parsed = parse_plate(read.text, freezone)
+    parsed = parse_plate(read.text, freezone, auto_zone)
     if parsed.get("valid") and parsed.get("plate_type") == "freezone":
         return (4.0, read.confidence)
     if parsed.get("valid"):
@@ -280,6 +280,7 @@ class ALPREngine:
         min_plate_px: int = 0,
         use_fallback: bool = True,
         freezone: str | None = None,
+        auto_zone: bool = True,
         ocr_model: str | None = None,
         det_model: str | None = None,
         vehicle_gate: bool = False,
@@ -333,10 +334,10 @@ class ALPREngine:
             crop = box.crop(frame)
             if crop.size == 0:
                 continue
-            rd = self._read_plate(crop, ocr_conf, freezone)
+            rd = self._read_plate(crop, ocr_conf, freezone, auto_zone)
             if not rd.text or rd.confidence < ocr_conf:
                 continue
-            parsed = decode_full(parse_plate(rd.text, freezone), freezone)
+            parsed = decode_full(parse_plate(rd.text, freezone, auto_zone), freezone)
             # A plate is 5-10 characters: 8-10 national (2+letter+3+2, "الف" is
             # two) or 5-7 for a free-zone serial + zone code. Anything else is a
             # sign, a watermark or a fragment, never a plate.
@@ -364,21 +365,22 @@ class ALPREngine:
             # A vote can change the text: rebuild the display fields to match.
             for d in out:
                 if d.raw_plate and d.plate != d.raw_plate:
-                    d.parsed = decode_full(parse_plate(d.plate, freezone), freezone)
+                    d.parsed = decode_full(parse_plate(d.plate, freezone, auto_zone), freezone)
                     d.display = pretty(d.parsed)
                     # a voted-in free-zone serial keeps the zone tag («اروند»)
                     d.vehicle = d.parsed.get("vehicle") or d.vehicle
 
         return out, round((time.perf_counter() - t0) * 1000, 1)
 
-    def _read_plate(self, crop: np.ndarray, ocr_conf: float, freezone: str | None):
+    def _read_plate(self, crop: np.ndarray, ocr_conf: float, freezone: str | None,
+                    auto_zone: bool = False):
         """Read a plate crop whole; on a two-line plate read each line instead.
 
         National plates always decode in one pass. Free-zone plates (Arvand,
         Kish…) print **two** lines — the Persian plate on top, the same serial in
-        Latin digits below — and the whole-crop read interleaves them. When the
-        full read is not a legal layout and the crop is square-ish, each half is
-        read on its own and the best decode wins.
+        Latin digits below — and the whole-crop read interleaves them. A national
+        strip is ~4.5:1 and never touched; when the crop is square-ish each half
+        is read on its own and the best decode wins.
 
         Length is the discriminator the operators use: a national plate is 8-10
         characters (2 digits + letter + 3 digits + 2-digit code, "الف" is two),
@@ -388,56 +390,63 @@ class ALPREngine:
         best = self.reader.read_best(crop, ocr_conf)
         if not best.text:
             return best
-        best_score = plate_read_score(best, freezone)
-        # A national plate reads in one pass. In free-zone mode a whole-crop read
-        # can look legal (77ع59333: the second line's edge becomes a stray letter)
-        # while a single-line crop is the clean serial, so keep looking.
-        if best_score[0] >= 3 and not zone_mode:
-            return best
+        best_score = plate_read_score(best, freezone, auto_zone)
 
         h, w = crop.shape[:2]
         two_line = not (h < 16 or w < 24 or w / max(1, h) > TWO_LINE_MAX_ASPECT)
-        if two_line and best_score[0] < 4:
-            # A half-line threshold a little under the whole-plate one: the strip
-            # is smaller, so each character carries less evidence.
-            line_conf = max(0.2, ocr_conf - 0.10)
-            # One inference per strip: a clean line separates from a bad one at the
-            # first input size, so the multi-size second opinion is only spent
-            # below, when nothing parsed at all.
-            for cand in self._two_line_crops(crop):
-                r = self.reader.read(cand)
+        # A national plate on a national strip has nothing better to find, and a
+        # clean serial + zone code is as good as a two-line read gets.
+        if not two_line or best_score[0] >= 4:
+            return self._repair_letters(best, best_score, freezone, auto_zone, zone_mode, two_line)[0]
+
+        # A half-line threshold a little under the whole-plate one: the strip
+        # is smaller, so each character carries less evidence.
+        line_conf = max(0.2, ocr_conf - 0.10)
+        # One inference per strip: a clean line separates from a bad one at the
+        # first input size, so the multi-size second opinion is only spent
+        # below, when nothing parsed at all.
+        for cand in self._two_line_crops(crop):
+            r = self.reader.read(cand)
+            if not r.text or r.confidence < line_conf:
+                continue
+            s = plate_read_score(r, freezone, auto_zone)
+            if s > best_score:
+                best, best_score = r, s
+            # A clean serial + zone code at plate confidence is as good as a
+            # two-line plate gets; do not spend more passes on it.
+            if best_score[0] >= 4 and best_score[1] >= 0.8:
+                break
+        if best_score[0] < 2:
+            for cand in self._two_line_crops(crop)[:2]:
+                r = self.reader.read_best(cand, line_conf)
                 if not r.text or r.confidence < line_conf:
                     continue
-                s = plate_read_score(r, freezone)
+                s = plate_read_score(r, freezone, auto_zone)
                 if s > best_score:
                     best, best_score = r, s
-                # A clean serial + zone code at plate confidence is as good as a
-                # two-line plate gets; do not spend more passes on it.
-                if best_score[0] >= 4 and best_score[1] >= 0.8:
-                    break
-            if best_score[0] < 2:
-                for cand in self._two_line_crops(crop)[:2]:
-                    r = self.reader.read_best(cand, line_conf)
-                    if not r.text or r.confidence < line_conf:
-                        continue
-                    s = plate_read_score(r, freezone)
-                    if s > best_score:
-                        best, best_score = r, s
 
-        # Last resort in free-zone mode: no line read beat the whole crop, and the
-        # whole crop only added one letter to an otherwise legal serial
-        # (77ع59333 -> 7759333). The digit-only form is checked against the zone
-        # code table, so a real letter spelling a national plate stays intact.
-        if zone_mode and best_score[0] < 4:
-            digits = "".join(c for c in best.text if c.isdigit())
-            if digits != best.text and len(digits) == 7:
-                from .reader import PlateRead
+        return self._repair_letters(best, best_score, freezone, auto_zone, zone_mode, two_line)[0]
 
-                repaired = PlateRead(text=digits, raw=best.raw, confidence=best.confidence)
-                s = plate_read_score(repaired, freezone)
-                if s > best_score:
-                    best, best_score = repaired, s
-        return best
+    def _repair_letters(self, best, best_score, freezone, auto_zone, zone_mode, two_line: bool = False):
+        """Drop a stray letter that turned a free-zone serial into a national read.
+
+        A two-line crop whose lines are read together yields 77ع59333 where the
+        plate says 7759333; nothing else parsed, so the digits-only form — checked
+        against the zone code table — is the plate.
+        """
+        # Only a two-line (square-ish) crop can hold a plate the reader
+        # interleaved; a national strip that carries a real letter is never
+        # rewritten, whatever zone is selected.
+        if not two_line or not (zone_mode or auto_zone) or best_score[0] >= 4:
+            return best, best_score
+        digits = "".join(c for c in best.text if c.isdigit())
+        if digits == best.text or len(digits) != 7:
+            return best, best_score
+        from .reader import PlateRead
+
+        repaired = PlateRead(text=digits, raw=best.raw, confidence=best.confidence)
+        s = plate_read_score(repaired, freezone, auto_zone)
+        return (repaired, s) if s > best_score else (best, best_score)
 
     def _two_line_crops(self, crop: np.ndarray) -> list[np.ndarray]:
         """Top and bottom line of a two-line plate, at a few border trims.

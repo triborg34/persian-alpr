@@ -144,22 +144,27 @@ def canonical(text: str) -> str:
     return to_latin_digits(normalise_plate(text))
 
 
-def parse_plate(text: str, freezone: str | None = None) -> dict:
+def parse_plate(text: str, freezone: str | None = None, auto_zone: bool = False) -> dict:
     """Split a compact plate string into Iranian plate fields.
 
     Two layouts are understood:
 
     * national   `DD L DDD RR`  -> "14ق34214"
     * free zone  `DDDDD RR`     -> "4567333"  (no letter; zone code decides,
-      e.g. Arvand 33/34/35/36/37). Only accepted when a free zone is selected in
-      the settings, otherwise a letter-less read stays "incomplete".
+      e.g. Arvand 33/34/35/36/37)
+
+    A letter-less read is a free-zone plate when the operator selected that zone,
+    and — with ``auto_zone`` — also when its two-digit code is one a free zone
+    publishes, because a read with no letter can never be a national plate. Turn
+    ``auto_zone`` off to require the zone to be selected by hand.
     """
-    from .free_zones import zone_for_code
+    from .free_zones import zone_for_code, zone_of
 
     s = to_latin_digits(text)
+    zone_mode = bool(freezone and freezone != "national")
     # A free-zone serial can be five digits with no zone code read at all; any
     # other layout needs at least the national six characters.
-    min_len = 5 if (freezone and freezone != "national") else 6
+    min_len = 5 if zone_mode else 6
     if len(s) < min_len:
         return {"valid": False, "compact": s, "part1": "", "letter": "", "part2": "", "region": "",
                 "plate_type": "unknown"}
@@ -168,31 +173,34 @@ def parse_plate(text: str, freezone: str | None = None) -> dict:
     letter_idx = next((i for i, c in enumerate(s) if not c.isdigit()), -1)
     if letter_idx < 0:
         # No letter: a free-zone plate (5 digits + zone code) or a bad read.
-        # A zone is selected, so a letter-less serial of 5-7 characters is that
+        # With a zone selected, a letter-less serial of 5-7 characters is that
         # zone's plate even when its code is not in the published table (the
         # operators are in the zone, and an Arvand plate stays Arvand): the zone
         # decides the province/city and the «اروند» tag, not the code read.
-        zone_mode = bool(freezone and freezone != "national")
         region = s[-2:] if len(s) >= 6 else ""
         if region == "00":
             region = ""
+        zone = None
         if zone_mode and 5 <= len(s) <= 7:
-            from .free_zones import zone_of
-
             zone = zone_for_code(region, freezone) or zone_of(freezone)
-            if zone:
-                return {
-                    "valid": True,
-                    "compact": s,
-                    "plate_type": "freezone",
-                    "zone_id": zone["id"],
-                    "zone_name": zone["name"],
-                    "part1": "",
-                    "letter": "",
-                    "part2": "",
-                    "serial": s[:5],
-                    "region": region,
-                }
+        elif auto_zone and 5 <= len(s) <= 7:
+            # Nothing was selected, but no national plate lacks its letter: a code
+            # a free zone publishes (Arvand 33-37, Kish 21/71/72, …) makes this
+            # that zone's plate. Codes no zone claims stay incomplete.
+            zone = zone_for_code(region)
+        if zone:
+            return {
+                "valid": True,
+                "compact": s,
+                "plate_type": "freezone",
+                "zone_id": zone["id"],
+                "zone_name": zone["name"],
+                "part1": "",
+                "letter": "",
+                "part2": "",
+                "serial": s[:5],
+                "region": region,
+            }
         return {"valid": False, "compact": s, "part1": s[:2], "letter": "", "part2": s[2:5],
                 "region": region, "plate_type": "unknown"}
 

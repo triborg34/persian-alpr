@@ -6,6 +6,7 @@ const ORDER = [
   'det_model',
   'ocr_model',
   'service_zone',
+  'zone_auto',
   'det_conf',
   'ocr_conf',
   'min_plate_px',

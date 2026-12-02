@@ -145,6 +145,7 @@ class CameraWorker(threading.Thread):
                 min_plate_px=int(s["min_plate_px"]),
                 use_fallback=bool(s["use_fallback"]),
                 freezone=s.get("service_zone") or "national",
+                auto_zone=bool(s.get("zone_auto", 1)),
                 ocr_model=s.get("ocr_model"),
                 det_model=s.get("det_model"),
                 vehicle_gate=bool(s.get("vehicle_gate", 0)),

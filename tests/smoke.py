@@ -277,6 +277,21 @@ def test_freezones() -> None:
           f"{k.get('vehicle')}/{k.get('province')}")
     check("national plate gets no zone tag", n.get("vehicle") is None, n.get("vehicle"))
 
+    # Automatic detection, with no zone selected: a letter-less read whose code a
+    # free zone publishes (2316336 -> 36 = Arvand) is that zone's plate; a code no
+    # zone claims stays incomplete.
+    a = decode_full(parse_plate("2316336", None, True), None)
+    check("auto zone: letterless code 36 is Arvand", a.get("plate_type") == "freezone", a.get("plate_type"))
+    check("auto zone: filed خوزستان/اهواز", a.get("province") == "خوزستان" and a.get("area") == "اهواز",
+          f"{a.get('province')}/{a.get('area')}")
+    check("auto zone: tagged اروند", a.get("vehicle") == "اروند", a.get("vehicle"))
+    check("auto zone off keeps it incomplete",
+          parse_plate("2316336", None, False)["valid"] is False)
+    check("auto zone leaves an unknown code incomplete",
+          parse_plate("2316313", None, True)["valid"] is False)
+    check("auto zone leaves a national plate national",
+          decode_full(parse_plate("42د61613", None, True), None)["plate_type"] == "national")
+
 
 def test_freezone_image() -> None:
     """The two-line Arvand sample reads its serial, whichever detector crops it.
@@ -310,6 +325,19 @@ def test_freezone_image() -> None:
             check(f"{det}: arvand in خوزستان/اهواز", d.parsed.get("province") == "خوزستان" and d.parsed.get("area") == "اهواز",
                   f"{d.parsed.get('province')}/{d.parsed.get('area')}")
         check(f"{det}: two-line read stays fast", ms < 1500, f"{ms} ms")
+
+    # A national plate must not be rewritten while a zone is selected: its strip is
+    # ~4.5:1, so it is never cut in half and never loses its letter.
+    nat = os.path.join(ROOT, "samples", "img-test", "sample-01.jpg")
+    if os.path.exists(nat):
+        eng = ALPREngine(os.path.join(ROOT, "models"))
+        eng.set_ocr_model("chars_v26")
+        dets, _ = eng.process_frame(cv2.imread(nat), freezone="arvand")
+        text = dets[0].plate if dets else ""
+        check("national plate untouched in zone mode", text == "42د61613", text or "no detection")
+        if dets:
+            check("national type kept in zone mode", dets[0].parsed.get("plate_type") == "national",
+                  dets[0].parsed.get("plate_type"))
 
 
 def test_tracker() -> None:

@@ -514,6 +514,15 @@ files under its province/city: once a zone is selected, a letter-less serial of 
 that zone's plate even when its two-digit code is outside the published table (`4567399` → اروند ·
 خوزستان/اهواز · usage نامشخص) or the code did not read at all (`45673`). National-layout reads
 (`14ق34214`) keep their own province and get no zone tag.
+
+**No setting needed.** A read with no letter can never be a national plate, so a 5–7 character
+letter-less read whose two-digit code a free zone publishes (Arvand 33–37, Kish 21/71/72, Qeshm
+25/73, …) is filed as that zone's plate — province, city and «اروند» tag included — while
+**منطقه سرویس** is still `national`. On the Arvand photo from the news («اولین ماشین پلاک اروند ترخیص
+شد») the test page used to show `2316336 · خراسان رضوی · نامشخص · ناقص`; it now shows `2316336 ·
+اروند · خوزستان / اهواز · شخصی ۲`. Turn it off with **تنظیمات → تشخیص خودکار پلاک مناطق آزاد**
+(`ALPR_ZONE_AUTO=0`, `--no-auto-zone`). A national plate is never rewritten: its strip is ~4.5:1 and
+is not cut in half, so its letter and province stay exactly as read.
 Other zones' temporary-import codes (Kish 21, Qeshm 25, Maku 47, Aras 58, Anzali 69, Chabahar 81) come
 from the RAHVAR directive and are included.
 
