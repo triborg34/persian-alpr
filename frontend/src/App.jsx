@@ -18,12 +18,16 @@ const NAV = [
   { to: '/live', label: 'پایش زنده', icon: '◉' },
   { to: '/gallery', label: 'گالری قاب کامل', icon: '▦' },
   { to: '/detections', label: 'تاریخچه تردد', icon: '≡' },
-  { to: '/cameras', label: 'دوربین‌ها', icon: '⛶' },
-  { to: '/watchlist', label: 'لیست سفید / سیاه', icon: '⚑' },
-  { to: '/sandbox', label: 'آزمایش تصویر', icon: '⇪' },
+  { to: '/cameras', label: 'دوربین‌ها', icon: '⛶', admin: true },
+  { to: '/watchlist', label: 'لیست سفید / سیاه', icon: '⚑', admin: true },
+  { to: '/sandbox', label: 'آزمایش تصویر', icon: '⇪', admin: true },
   { to: '/users', label: 'کاربران', icon: '☰', admin: true },
-  { to: '/settings', label: 'تنظیمات', icon: '⚙' },
+  { to: '/settings', label: 'تنظیمات', icon: '⚙', admin: true },
 ]
+
+// An operator is a viewer: these pages, and nothing that configures the site.
+const OPERATOR_PATHS = ['/', '/live', '/gallery', '/detections']
+
 
 const TITLES = {
   '/': ['داشبورد', 'نمای کلی تردد و وضعیت سامانه'],
@@ -99,8 +103,6 @@ export default function App() {
     }
   }, [me])
 
-  const [title, sub] = titleFor(loc.pathname)
-
   if (me === undefined) {
     return (
       <div className="login-wrap">
@@ -111,6 +113,13 @@ export default function App() {
   if (!me) return <Login onLogin={setMe} />
 
   const isAdmin = me.role === 'admin'
+  // The page heading follows the page that actually renders: an operator who
+  // types /settings gets the dashboard, so the header must not say تنظیمات.
+  const shownPath =
+    isAdmin || OPERATOR_PATHS.includes(loc.pathname) || loc.pathname.startsWith('/detection/')
+      ? loc.pathname
+      : '/'
+  const [title, sub] = titleFor(shownPath)
 
   return (
     <div className="shell">
@@ -175,15 +184,17 @@ export default function App() {
 
         <Routes>
           <Route path="/" element={<Dashboard />} />
-          <Route path="/live" element={<Live />} />
+          <Route path="/live" element={<Live canManage={isAdmin} />} />
           <Route path="/detections" element={<Detections />} />
-          <Route path="/cameras" element={<Cameras />} />
-          <Route path="/watchlist" element={<Watchlist />} />
-          <Route path="/sandbox" element={<Sandbox />} />
           <Route path="/detection/:id" element={<DetectionDetail />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="/users" element={isAdmin ? <Users me={me} /> : <Dashboard />} />
           <Route path="/gallery" element={<Gallery />} />
+          {isAdmin && <Route path="/cameras" element={<Cameras />} />}
+          {isAdmin && <Route path="/watchlist" element={<Watchlist />} />}
+          {isAdmin && <Route path="/sandbox" element={<Sandbox />} />}
+          {isAdmin && <Route path="/settings" element={<Settings />} />}
+          {isAdmin && <Route path="/users" element={<Users me={me} />} />}
+          {/* an operator who types another address gets the dashboard, not a 403 page */}
+          <Route path="*" element={<Dashboard />} />
         </Routes>
       </main>
     </div>

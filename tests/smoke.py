@@ -497,6 +497,38 @@ def test_auth() -> None:
         _db.use_path(saved_path)
 
 
+def test_roles_and_remember() -> None:
+    print("roles: what an operator may reach")
+    from backend import auth
+    from backend.main import _needs_admin
+
+    class Req:
+        def __init__(self, path, method="GET"):
+            self.url = type("U", (), {"path": path})()
+            self.method = method
+
+    # an operator is a viewer: dashboard, live, gallery, history
+    for path in ("/api/stats", "/api/detections", "/api/frames", "/api/plate_data",
+                 "/api/detections/pdf", "/api/preview/1", "/api/cameras"):
+        check(f"operator may read {path}", not _needs_admin(Req(path)), path)
+    # ... and nothing that configures the site
+    for path in ("/api/settings", "/api/users", "/api/watchlist", "/api/backup",
+                 "/api/recognize", "/api/recognize/annotated"):
+        check(f"operator blocked on {path}", _needs_admin(Req(path)), path)
+    check("operator may not start a camera", _needs_admin(Req("/api/cameras/1/start", "POST")))
+    check("operator may not stop a camera", _needs_admin(Req("/api/cameras/1/stop", "POST")))
+    check("operator may not reset settings", _needs_admin(Req("/api/settings/reset", "POST")))
+
+    # «مرا به خاطر بسپار» is a longer token, nothing else
+    check("remember lasts longer than a normal session", auth.REMEMBER_TTL > auth.TOKEN_TTL)
+    long = auth.make_token({"id": 1, "username": "u", "role": "operator"}, auth.REMEMBER_TTL)
+    short = auth.make_token({"id": 1, "username": "u", "role": "operator"}, auth.TOKEN_TTL)
+    check("remember token lives ~30 days",
+          (auth.decode_token(long)["exp"] - auth.decode_token(long)["iat"]) >= 20 * 24 * 3600)
+    check("normal token stays short",
+          (auth.decode_token(short)["exp"] - auth.decode_token(short)["iat"]) <= 12 * 3600)
+
+
 def test_rich_detection_columns() -> None:
     print("rich detection columns (area / vehicle / votes)")
     import tempfile
@@ -873,6 +905,7 @@ if __name__ == "__main__":
     test_freezones()
     test_freezone_image()
     test_auth()
+    test_roles_and_remember()
     test_canonical_and_models()
     test_plate_data()
     test_tracker()

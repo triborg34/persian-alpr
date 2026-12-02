@@ -13,7 +13,7 @@ const STATUS_FA = {
   idle: 'آماده',
 }
 
-export default function Live() {
+export default function Live({ canManage = false }) {
   const [cams, setCams] = useState([])
   const [zoom, setZoom] = useState(null)
   const [events, setEvents] = useState([])
@@ -96,11 +96,11 @@ export default function Live() {
                 <span>پلاک: {toFa(st.plates_read ?? 0)}</span>
                 <span>FPS: {toFa(c.fps_limit)}</span>
                 <span style={{ marginInlineStart: 'auto' }}>
-                  {c.enabled ? (
+                  {canManage && (c.enabled ? (
                     <button className="btn sm" onClick={() => api.stopCamera(c.id).then(load)}>توقف</button>
                   ) : (
                     <button className="btn sm primary" onClick={() => api.startCamera(c.id).then(load)}>شروع</button>
-                  )}
+                  ))}
                 </span>
               </div>
             </div>

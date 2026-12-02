@@ -54,10 +54,10 @@ async function req(path, opts = {}) {
 export const api = {
   health: () => req('/health'),
   authStatus: () => req('/auth/status'),
-  login: (username, password) =>
-    req('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
-  setupAdmin: (username, password, display_name) =>
-    req('/auth/setup', { method: 'POST', body: JSON.stringify({ username, password, display_name }) }),
+  login: (username, password, remember = false) =>
+    req('/auth/login', { method: 'POST', body: JSON.stringify({ username, password, remember }) }),
+  setupAdmin: (username, password, display_name, remember = false) =>
+    req('/auth/setup', { method: 'POST', body: JSON.stringify({ username, password, display_name, remember }) }),
   me: () => req('/auth/me'),
   logout: () => req('/auth/logout', { method: 'POST' }),
   changePassword: (current, password) =>

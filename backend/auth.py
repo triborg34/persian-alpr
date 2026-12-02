@@ -34,6 +34,9 @@ ROLE_LABELS = {"admin": "مدیر", "operator": "اپراتور"}
 # cost: ~50-80 ms per hash on a normal CPU, enough to make guessing expensive
 _N, _R, _P, _DKLEN = 2**14, 8, 1, 32
 TOKEN_TTL = int(os.environ.get("ALPR_TOKEN_TTL", 12 * 3600))  # seconds
+# «مرا به خاطر بسپار»: a gate operator who ticks it stays signed in for a month
+# on that machine, so a shared desk browser does not need a login every shift.
+REMEMBER_TTL = int(os.environ.get("ALPR_REMEMBER_TTL", 30 * 24 * 3600))
 MIN_PASSWORD = int(os.environ.get("ALPR_MIN_PASSWORD", 8))
 
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")

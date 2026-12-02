@@ -146,19 +146,20 @@ PUBLIC_PATHS = {
     "/api/auth/setup",
 }
 
-# An operator may read everything but change nothing structural: settings,
-# cameras, backups and the user list belong to the admin.
-ADMIN_ONLY_PREFIXES = ("/api/users",)
-ADMIN_ONLY_WRITES = ("/api/settings", "/api/cameras", "/api/backup/restore")
+# An operator is a viewer: داشبورد، پایش زنده، گالری و تاریخچه. Everything that
+# changes how the site is configured — users, settings, lists, the image test,
+# backups, starting/stopping cameras — belongs to the admin.
+ADMIN_ONLY = ("/api/users", "/api/settings", "/api/watchlist", "/api/recognize", "/api/backup")
+ADMIN_ONLY_WRITES = ("/api/cameras",)
 
 
 def _needs_admin(request) -> bool:
     path = request.url.path
-    if request.method in ("GET", "HEAD", "OPTIONS"):
-        return any(path.startswith(p) for p in ADMIN_ONLY_PREFIXES)
-    if any(path.startswith(p) for p in ADMIN_ONLY_PREFIXES):
+    if any(path.startswith(p) for p in ADMIN_ONLY):
         return True
-    return any(path.startswith(p) for p in ADMIN_ONLY_WRITES)
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        return any(path.startswith(p) for p in ADMIN_ONLY_WRITES)
+    return False
 
 
 @app.middleware("http")
@@ -206,10 +207,13 @@ def _throttle_hit(username: str) -> None:
     _FAILS.setdefault(username, []).append(time.time())
 
 
-def _session(user: dict) -> dict:
+def _session(user: dict, remember: bool = False) -> dict:
+    """A signed-in session; «remember me» lengthens the token, nothing else."""
+    ttl = auth.REMEMBER_TTL if remember else auth.TOKEN_TTL
     return {
-        "token": auth.make_token(user),
-        "expires_in": auth.TOKEN_TTL,
+        "token": auth.make_token(user, ttl),
+        "expires_in": ttl,
+        "remember": bool(remember),
         "user": user,
     }
 
@@ -217,12 +221,14 @@ def _session(user: dict) -> dict:
 class LoginIn(BaseModel):
     username: str
     password: str
+    remember: bool = False
 
 
 class SetupIn(BaseModel):
     username: str
     password: str
     display_name: str = ""
+    remember: bool = False
 
 
 class PasswordIn(BaseModel):
@@ -255,7 +261,7 @@ def auth_setup(body: SetupIn) -> dict:
         user = auth.create_user(body.username, body.password, "admin", body.display_name)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    return _session(user)
+    return _session(user, body.remember)
 
 
 @app.post("/api/auth/login")
@@ -266,7 +272,7 @@ def auth_login(body: LoginIn) -> dict:
         _throttle_hit(body.username)
         raise HTTPException(401, "نام کاربری یا رمز عبور نادرست است")
     _FAILS.pop(body.username, None)
-    return _session(user)
+    return _session(user, body.remember)
 
 
 @app.get("/api/auth/me")

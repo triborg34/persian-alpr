@@ -410,7 +410,8 @@ CLI can override them per run too.
 | `ALPR_DEDUPE_S` | `45` | *initial* duplicate cooldown (ditto) |
 | `ALPR_API_KEY` | *(empty)* | a machine client's `X-API-Key`, accepted alongside user logins |
 | `ALPR_JWT_SECRET` | random key in `data/jwt.key` | signs the login tokens (set it to keep sessions across containers) |
-| `ALPR_TOKEN_TTL` | `43200` | how long a login lasts, in seconds |
+| `ALPR_TOKEN_TTL` | `43200` | how long a normal login lasts, in seconds |
+| `ALPR_REMEMBER_TTL` | `2592000` | how long «مرا به خاطر بسپار» lasts (30 days) |
 | `ALPR_MIN_PASSWORD` | `8` | minimum password length |
 | `ALPR_DB` / `ALPR_SNAPSHOTS` | `data/alpr.db`, `data/snapshots` | storage paths |
 | `ALPR_MODELS` | `./models` | model directory |
@@ -573,7 +574,9 @@ Every page except the login screen needs a signed-in user. **First run** opens �
 moment an account exists, so nobody can make themselves an admin later.
 
 * **Roles** — `admin` (مدیر) manages users, cameras, settings and backups; `operator` (اپراتور)
-  uses the dashboard, the history, the watchlist and the image test, and gets `403` on the rest.
+  sees **داشبورد، پایش زنده، گالری و تاریخچه تردد** and nothing that configures the site: the other
+  pages are not in the menu, typing their address falls back to the dashboard, and the matching API
+  calls answer `403` (settings, users, lists, the image test, backups, starting/stopping cameras).
   The last remaining admin cannot be demoted, deleted or deactivated.
 * **Passwords** are stored as `scrypt$n$r$p$salt$hash` (`hashlib.scrypt`, n=2¹⁴) — no plaintext, no
   third-party dependency, so the box stays installable offline.
@@ -583,6 +586,9 @@ moment an account exists, so nobody can make themselves an admin later.
   set a header. Every token embeds `users.token_ver`: changing a password or deactivating a user
   bumps it and kills every session already handed out.
 * `ALPR_JWT_SECRET` (or `data/jwt.key`) signs the tokens; without it a restart logs everybody out.
+* **«مرا به خاطر بسپار»** on the login form asks for a longer token: 30 days
+  (`ALPR_REMEMBER_TTL`) instead of `ALPR_TOKEN_TTL` (12 h). Only the expiry changes — the token is
+  still bound to `token_ver`, so a password change or a deactivation ends it on every device.
 * Ten failed logins for one username inside five minutes answer `429` instead of guessing.
 
 Machine clients can keep using the older `X-API-Key: $ALPR_API_KEY` header instead of a login; it is

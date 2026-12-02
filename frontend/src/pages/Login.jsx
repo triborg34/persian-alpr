@@ -14,6 +14,7 @@ export default function Login({ onLogin }) {
   const [password, setPassword] = useState('')
   const [password2, setPassword2] = useState('')
   const [displayName, setDisplayName] = useState('')
+  const [remember, setRemember] = useState(false)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -39,8 +40,8 @@ export default function Login({ onLogin }) {
     try {
       const res =
         mode === 'setup'
-          ? await api.setupAdmin(username.trim(), password, displayName.trim())
-          : await api.login(username.trim(), password)
+          ? await api.setupAdmin(username.trim(), password, displayName.trim(), remember)
+          : await api.login(username.trim(), password, remember)
       setToken(res.token)
       onLogin(res.user)
     } catch (e2) {
@@ -114,6 +115,14 @@ export default function Login({ onLogin }) {
         )}
 
         {err && <div className="err">{err}</div>}
+
+        <label className="remember">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          <span>
+            مرا به خاطر بسپار
+            <span className="hint"> روی این دستگاه تا ۳۰ روز وارد می‌مانید (بدون آن: ۱۲ ساعت)</span>
+          </span>
+        </label>
 
         <button className="btn primary" type="submit" disabled={busy} style={{ marginTop: 6 }}>
           {busy ? 'در حال بررسی…' : mode === 'setup' ? 'ساخت مدیر و ورود' : 'ورود'}
