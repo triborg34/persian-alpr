@@ -25,8 +25,23 @@ function headers(extra = {}) {
  *  the query string because a plain <img>/<a> cannot send an Authorization header. */
 const withSession = (url) => {
   const t = getToken()
-  if (!t) return url
+  if (!t || !url || url.includes('auth=')) return url
   return url + (url.includes('?') ? '&' : '?') + 'auth=' + encodeURIComponent(t)
+}
+
+/** Some endpoints hand back ready-made /api/snapshots/... URLs (crop_url,
+ *  frame_url). Those bypass the helpers above and came back as
+ *  {"detail":"برای دسترسی باید وارد شوید"} inside an <img>, so every such string
+ *  in a JSON answer gets the session added on the way in. */
+function secure(value) {
+  if (typeof value === 'string') return value.startsWith('/api/') ? withSession(value) : value
+  if (Array.isArray(value)) return value.map(secure)
+  if (value && typeof value === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) out[k] = secure(v)
+    return out
+  }
+  return value
 }
 
 async function req(path, opts = {}) {
@@ -48,7 +63,7 @@ async function req(path, opts = {}) {
     try { msg = (await res.json()).detail || msg } catch { /* keep */ }
     throw new Error(msg)
   }
-  return res.headers.get('content-type')?.includes('json') ? res.json() : res
+  return res.headers.get('content-type')?.includes('json') ? res.json().then(secure) : res
 }
 
 export const api = {
@@ -114,6 +129,10 @@ export const api = {
   saveSettings: (body) => req('/settings', { method: 'PUT', body: JSON.stringify(body) }),
   resetSettings: () => req('/settings/reset', { method: 'POST' }),
   previewUrl: (id) => withSession(`/api/preview/${id}?t=${Date.now()}`),
+  /** Single frame of a camera, for the region editor's canvas. */
+  frameUrl: (id) => withSession(`/api/preview/${id}/frame?t=${Date.now()}`),
+  /** Wrap a server-built /api/ URL with the session (for anything not from req()). */
+  authUrl: withSession,
 }
 
 export function wsUrl() {
