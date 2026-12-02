@@ -354,7 +354,7 @@ class ALPREngine:
                     crop=crop,
                     text=text,
                     raw_plate=rd.text,
-                    vehicle=tags.get((box.x1, box.y1, box.x2, box.y2), ""),
+                    vehicle=parsed.get("vehicle") or tags.get((box.x1, box.y1, box.x2, box.y2), ""),
                     refined=refined_flags.get(idx, False),
                 )
             )
@@ -366,6 +366,8 @@ class ALPREngine:
                 if d.raw_plate and d.plate != d.raw_plate:
                     d.parsed = decode_full(parse_plate(d.plate, freezone), freezone)
                     d.display = pretty(d.parsed)
+                    # a voted-in free-zone serial keeps the zone tag («اروند»)
+                    d.vehicle = d.parsed.get("vehicle") or d.vehicle
 
         return out, round((time.perf_counter() - t0) * 1000, 1)
 

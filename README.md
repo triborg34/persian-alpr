@@ -507,6 +507,13 @@ behave exactly like a national plate (so «استان» filters and the dashboar
 zone name stays on the plate itself (`plate_display`, `zone_name`). Arvand → **خوزستان / اهواز**;
 Kish·Qeshm → هرمزگان, Maku → آذربایجان غربی, Aras → اردبیل, Anzali → گیلان, Chabahar → سیستان و
 بلوچستان. Edit `province`/`city` per zone in `engine/free_zones.py`.
+
+The **vehicle column** carries the zone's short name for these plates («اروند», «کیش», …) instead of
+car/bus/truck, so a free-zone plate is recognisable at a glance. A plate read as that zone **always**
+files under its province/city: once a zone is selected, a letter-less serial of 5–7 characters is
+that zone's plate even when its two-digit code is outside the published table (`4567399` → اروند ·
+خوزستان/اهواز · usage نامشخص) or the code did not read at all (`45673`). National-layout reads
+(`14ق34214`) keep their own province and get no zone tag.
 Other zones' temporary-import codes (Kish 21, Qeshm 25, Maku 47, Aras 58, Anzali 69, Chabahar 81) come
 from the RAHVAR directive and are included.
 

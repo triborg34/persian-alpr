@@ -146,7 +146,11 @@ def decode_full(parsed: dict, freezone: str | None = None) -> dict:
         digits = "".join(c for c in parsed.get("compact", "")[:-2] if c.isdigit())
         parsed["serial"] = digits[:5]
     if parsed.get("plate_type") == "freezone":
-        zone = zone_for_code(parsed.get("region", ""), freezone or parsed.get("zone_id"))
+        from .free_zones import zone_of, zone_short
+
+        zone = zone_for_code(parsed.get("region", ""), freezone or parsed.get("zone_id")) or zone_of(
+            freezone or parsed.get("zone_id")
+        )
         # Province/city are the real ones for the zone (Arvand -> خوزستان / اهواز)
         # so free-zone reads are filtered and ranked like national plates; the
         # zone name stays on the plate itself (plate_display / zone_name).
@@ -154,6 +158,10 @@ def decode_full(parsed: dict, freezone: str | None = None) -> dict:
         parsed["area"] = (zone or {}).get("city", "")
         parsed["usage"] = zone_usage(zone, parsed.get("region", "")) if zone else "نامشخص"
         parsed["zone_name"] = zone["name"] if zone else "منطقه آزاد"
+        # The vehicle column names the zone for these plates («اروند») instead of
+        # car/bus/truck: a free-zone plate is recognisable at a glance in the
+        # table, and the zone is what the operator files it under.
+        parsed["vehicle"] = zone_short(zone, freezone or parsed.get("zone_id"))
         return parsed
     parsed["province"] = province_of(parsed.get("region", ""))
     parsed["usage"] = usage_of(parsed.get("letter", ""))

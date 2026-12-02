@@ -263,6 +263,20 @@ def test_freezones() -> None:
     n = decode_full(parse_plate("14ق34214", "arvand"), "arvand")
     check("national still national", n["plate_type"] == "national" and n["province"] == "خوزستان", n["province"])
 
+    # A detected Arvand plate is always خوزستان / اهواز and tagged «اروند» in the
+    # vehicle column (the operator files the zone, not car/bus/truck).
+    for text, why in (("7759333", "letter-less"), ("77ع59333", "stray letter"),
+                      ("4567399", "code outside the published table"), ("45673", "serial only")):
+        z = decode_full(parse_plate(text, "arvand"), "arvand")
+        check(f"arvand {why}: freezone", z.get("plate_type") == "freezone", z.get("plate_type"))
+        check(f"arvand {why}: خوزستان/اهواز", z.get("province") == "خوزستان" and z.get("area") == "اهواز",
+              f"{z.get('province')}/{z.get('area')}")
+        check(f"arvand {why}: vehicle اروند", z.get("vehicle") == "اروند", z.get("vehicle"))
+    k = decode_full(parse_plate("4567321", "kish"), "kish")
+    check("kish tagged کیش", k.get("vehicle") == "کیش" and k.get("province") == "هرمزگان",
+          f"{k.get('vehicle')}/{k.get('province')}")
+    check("national plate gets no zone tag", n.get("vehicle") is None, n.get("vehicle"))
+
 
 def test_freezone_image() -> None:
     """The two-line Arvand sample reads its serial, whichever detector crops it.

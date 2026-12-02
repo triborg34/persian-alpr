@@ -32,6 +32,7 @@ def records(dets, source, ms):
             "plate": d.plate,
             "display": d.display,
             **{k: d.parsed.get(k) for k in ("part1", "letter", "part2", "region", "province", "area", "usage", "valid")},
+            "vehicle": d.vehicle or d.parsed.get("vehicle", ""),
             "det_conf": d.det_conf,
             "ocr_conf": d.ocr_conf,
             "bbox": list(d.bbox),
@@ -45,7 +46,9 @@ def show(recs, annotate_to=None, frame=None, dets=None):
     for r in recs:
         print(
             f"  {r['plate']}  ({r['display']})"
-            f"  | {r['province']} | {r['usage']} | det={r['det_conf']:.2f} ocr={r['ocr_conf']:.2f}"
+            f"  | {r['province']} | {r.get('area') or ''} | {r['usage']}"
+            f"{' | ' + r['vehicle'] if r.get('vehicle') else ''}"
+            f" | det={r['det_conf']:.2f} ocr={r['ocr_conf']:.2f}"
             f" | {'OK' if r['valid'] else 'INCOMPLETE'}"
         )
     if not recs:

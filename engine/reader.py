@@ -157,30 +157,42 @@ def parse_plate(text: str, freezone: str | None = None) -> dict:
     from .free_zones import zone_for_code
 
     s = to_latin_digits(text)
-    if len(s) < 6:
+    # A free-zone serial can be five digits with no zone code read at all; any
+    # other layout needs at least the national six characters.
+    min_len = 5 if (freezone and freezone != "national") else 6
+    if len(s) < min_len:
         return {"valid": False, "compact": s, "part1": "", "letter": "", "part2": "", "region": "",
                 "plate_type": "unknown"}
 
     # Layout: 2 digits | letter | 3 digits | 2-digit region
     letter_idx = next((i for i, c in enumerate(s) if not c.isdigit()), -1)
     if letter_idx < 0:
-        # No letter: either a free-zone plate (5 digits + zone code) or a bad read
-        region = s[-2:]
-        serial = s[:-2]
-        zone = zone_for_code(region, freezone) if freezone and freezone != "national" else None
-        if zone and len(serial) == 5:
-            return {
-                "valid": True,
-                "compact": s,
-                "plate_type": "freezone",
-                "zone_id": zone["id"],
-                "zone_name": zone["name"],
-                "part1": "",
-                "letter": "",
-                "part2": "",
-                "serial": serial,
-                "region": region,
-            }
+        # No letter: a free-zone plate (5 digits + zone code) or a bad read.
+        # A zone is selected, so a letter-less serial of 5-7 characters is that
+        # zone's plate even when its code is not in the published table (the
+        # operators are in the zone, and an Arvand plate stays Arvand): the zone
+        # decides the province/city and the «اروند» tag, not the code read.
+        zone_mode = bool(freezone and freezone != "national")
+        region = s[-2:] if len(s) >= 6 else ""
+        if region == "00":
+            region = ""
+        if zone_mode and 5 <= len(s) <= 7:
+            from .free_zones import zone_of
+
+            zone = zone_for_code(region, freezone) or zone_of(freezone)
+            if zone:
+                return {
+                    "valid": True,
+                    "compact": s,
+                    "plate_type": "freezone",
+                    "zone_id": zone["id"],
+                    "zone_name": zone["name"],
+                    "part1": "",
+                    "letter": "",
+                    "part2": "",
+                    "serial": s[:5],
+                    "region": region,
+                }
         return {"valid": False, "compact": s, "part1": s[:2], "letter": "", "part2": s[2:5],
                 "region": region, "plate_type": "unknown"}
 

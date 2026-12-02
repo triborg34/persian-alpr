@@ -102,6 +102,19 @@ def zone_usage(zone: dict, region: str) -> str:
     return zone.get("usage", {}).get(region, "نامشخص")
 
 
+def zone_of(zid: Optional[str]) -> Optional[dict]:
+    """A zone by id, whether or not the read's code matches its table."""
+    if zid and zid in FREE_ZONES:
+        return {"id": zid, **FREE_ZONES[zid]}
+    return None
+
+
+def zone_short(zone: Optional[dict], zid: Optional[str] = None) -> str:
+    """Short zone name for narrow columns: «اروند» instead of «منطقه آزاد اروند»."""
+    name = (zone or {}).get("name") or (FREE_ZONES.get(zid or "", {}) or {}).get("name", "")
+    return name.replace("منطقه آزاد ", "").strip()
+
+
 def zone_label(only: Optional[str] = None) -> str:
     if only and only in FREE_ZONES:
         return FREE_ZONES[only]["name"]
