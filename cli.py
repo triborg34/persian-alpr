@@ -44,7 +44,7 @@ def records(dets, source, ms):
 def show(recs, annotate_to=None, frame=None, dets=None):
     for r in recs:
         print(
-            f"  {r['part1']} {r['letter']} {r['part2']} - {r['region']}"
+            f"  {r['plate']}  ({r['display']})"
             f"  | {r['province']} | {r['usage']} | det={r['det_conf']:.2f} ocr={r['ocr_conf']:.2f}"
             f" | {'OK' if r['valid'] else 'INCOMPLETE'}"
         )
@@ -62,6 +62,9 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=20.0, help="max seconds for stream mode")
     ap.add_argument("--ocr-model", default=os.environ.get("ALPR_OCR_MODEL", ""), help="reader id (see /api/models): platrix, chars_v26, hezar_plate")
     ap.add_argument("--det-model", default=os.environ.get("ALPR_DET_MODEL", ""), help="plate detector id: platrix_yolo8, yolo11_plate")
+    ap.add_argument("--zone", default=os.environ.get("ALPR_ZONE", "national"),
+                    help="free trade zone whose plates to accept: national (default), "
+                         "arvand, kish, qeshm, maku, aras, anzali, chabahar")
     ap.add_argument("--vehicle-gate", action="store_true", help="detect cars first, then plates inside them")
     ap.add_argument("--region", default=os.environ.get("ALPR_REGION", ""),
                     help="only read plates inside this region: normalized polygon "
@@ -74,6 +77,11 @@ def main() -> int:
     ap.add_argument("--save-annotated", help="folder for annotated output")
     args = ap.parse_args()
 
+    from engine.free_zones import ZONE_CHOICES
+
+    if args.zone not in ZONE_CHOICES:
+        print(f"unknown --zone {args.zone!r}: choose from {', '.join(ZONE_CHOICES)}", file=sys.stderr)
+        return 2
     engine = ALPREngine(MODELS, det_conf=args.conf, ocr_conf=args.ocr_conf)
     if args.ocr_model:
         if not engine.set_ocr_model(args.ocr_model):
@@ -95,6 +103,7 @@ def main() -> int:
         veh_conf=args.veh_conf,
         refine=not args.no_refine,
         region=region_pts,
+        freezone=args.zone,
     )
     from engine.tracker import PlateTracker
 

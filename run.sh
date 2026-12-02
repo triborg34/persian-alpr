@@ -15,10 +15,14 @@ for m in ("fastapi","uvicorn","onnxruntime","cv2","numpy","multipart","huggingfa
 EOF
 
 echo "==> fetching models"
+ZIP_FLAG=""
+if [ "${ALPR_FETCH_ZIP:-0}" = "1" ]; then
+  ZIP_FLAG="--with-zip"   # single models.zip from ALPR_MODEL_ZIP (default: uupload bundle)
+fi
 if [ "${ALPR_FETCH_HEZAR:-0}" = "1" ]; then
-  $PY scripts/fetch_models.py --with-hezar
+  $PY scripts/fetch_models.py --with-hezar $ZIP_FLAG
 else
-  $PY scripts/fetch_models.py
+  $PY scripts/fetch_models.py $ZIP_FLAG
 fi
 
 if [ "$MODE" = "dev" ]; then

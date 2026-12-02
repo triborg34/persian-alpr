@@ -42,10 +42,12 @@ if ($Provider) {
 }
 
 Write-Host "==> fetching models" -ForegroundColor Cyan
+$ZipFlag = @()
+if ($env:ALPR_FETCH_ZIP -eq "1") { $ZipFlag = @("--with-zip") }
 if ($env:ALPR_FETCH_HEZAR -eq "1") {
-    & $py scripts/fetch_models.py --with-hezar
+    & $py scripts/fetch_models.py --with-hezar @ZipFlag
 } else {
-    & $py scripts/fetch_models.py
+    & $py scripts/fetch_models.py @ZipFlag
 }
 
 if ($Dev) {

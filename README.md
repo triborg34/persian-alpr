@@ -148,6 +148,8 @@ Manual:
 ```bash
 pip install -r requirements.txt
 python scripts/fetch_models.py
+# one-link alternative (no Hugging Face needed):
+python scripts/fetch_models.py --with-zip
 cd frontend && npm install && npm run build && cd ..
 python -m uvicorn backend.main:app --host 0.0.0.0 --port 8088
 ```
@@ -182,6 +184,7 @@ Accepted sources: `rtsp://…`, `http(s)://…/snapshot.jpg`, a webcam index (`0
 python cli.py image shots/ --json out.json
 python cli.py video data/demo_gate.mp4 --stride 5 --csv out.csv --save-annotated out/
 python cli.py stream rtsp://admin:pass@192.168.1.108:554/stream1 --seconds 30
+python cli.py image plate.jpg --zone arvand --ocr-model chars_v26   # two-line free-zone plate
 ```
 
 ---
@@ -274,13 +277,15 @@ variance). Both simpler rules were measured and are wrong on a 2-sharp/3-blurred
 `vote_min` (default 1) can hold a plate back until it has been read on *n* frames — 2 or 3 removes
 one-frame flukes at the cost of dropping very fast cars.
 
-CLI equivalents: `--vehicle-gate`, `--veh-conf`, `--no-refine`, `--no-track`.
+CLI equivalents: `--vehicle-gate`, `--veh-conf`, `--no-refine`, `--no-track`, and `--zone <id>` for
+free-zone plates (see §11).
 
 ### Running fully offline (air-gapped)
 
 ```bash
 pip install -r requirements-hezar.txt          # torch + hezar (once, with internet)
 python scripts/fetch_models.py --with-hezar    # ONNX weights + Hezar checkpoints -> ./models
+python scripts/fetch_models.py --with-zip      # OR: everything (weights + Hezar) from one models.zip
 python scripts/fetch_hezar.py --check          # what is on disk
 python scripts/fetch_hezar.py --verify         # load each model with the network switched off
 ALPR_OFFLINE=1 ./run.sh                        # engine never touches the network
@@ -400,6 +405,8 @@ CLI can override them per run too.
 | `ALPR_API_KEY` | *(empty)* | require `X-API-Key` on API calls |
 | `ALPR_DB` / `ALPR_SNAPSHOTS` | `data/alpr.db`, `data/snapshots` | storage paths |
 | `ALPR_MODELS` | `./models` | model directory |
+| `ALPR_MODEL_ZIP` | uupload `models.zip` bundle | URL used by `fetch_models.py --with-zip` |
+| `ALPR_FETCH_ZIP` | `0` | `1` makes `run.sh` / `run.ps1` fetch that bundle |
 | `ALPR_LABEL_FONT` | `./fonts/Vazirmatn-Bold.ttf` | font used for Persian overlay text |
 
 Per camera: `fps_limit` (2–4 is plenty for gates; raise for fast highway traffic) and `conf`.
@@ -458,10 +465,21 @@ alpr-persian/
 ## 11. Free trade-zone plates (مناطق آزاد — e.g. Arvand)
 
 Free-zone plates keep the **national layout** — two digits, a middle letter, three digits, and a
-two-digit zone code — but the code belongs to the zone, and the plate is often printed on two lines
-(Persian above, Latin digits below) with the zone name on the blue strip. A real Arvand plate reads
-`۷۷ ب ۵۹۳` with box `۳۳` → `77ب59333`, and the CRNN sometimes returns it without the letter
-(`7759333`); both shapes are accepted.
+two-digit zone code — but the code belongs to the zone, and the plate is printed on **two lines**
+(Persian digits above, the same serial in Latin digits below) with the zone code in a box, on a
+square-ish plate. A real Arvand plate reads `۷۷ ب ۵۹۳` with box `۳۳` → `77ب59333`, and the CRNN
+sometimes returns it without the letter (`7759333`); both shapes are accepted.
+
+**Two-line reading.** A whole-plate read of a two-line plate interleaves the lines and inserts a stray
+letter where it confused a glyph (`7759333` → `77ع59333`) or drops a digit. So the engine reads the
+crop once, and when that read is not a legal layout (or a zone is selected) it cuts the crop in half
+and reads each line on its own, keeping the best decode: a clean 5-digit serial + zone code wins over
+the whole-crop read. The strips overlap by 10 % so a character sitting on the cut survives. This is
+automatic, no setting — the crop only has to be two-line shaped (aspect ≤ 3.4, a national strip is
+~4.5:1). On the sample in the README the whole crop gives `77د9333`, the top line + `chars_v26`
+gives exactly `7759333`; with the default Platrix CRNN the same 100 px-wide thumbnail loses one
+digit, so a clean read needs either a sharper frame or **تنظیمات → مدل خواندن حروف (OCR) =
+CharsV26**.
 Arvand (اروند) uses the published codes:
 
 | Code | Type |
@@ -481,6 +499,12 @@ set **تنظیمات → منطقه سرویس** to the zone you operate in (`ar
 `plate_type=freezone` with the zone name instead of a province. With `national` (the default) a read
 without a letter stays **incomplete** and is dropped, exactly as before — so national accuracy is
 unchanged. The code table is data in `engine/free_zones.py`; edit it if your zone's numbering differs.
+
+A free-zone read is filed under the **real province and city of the zone** — `province` and `area`
+behave exactly like a national plate (so «استان» filters and the dashboard ranking work), while the
+zone name stays on the plate itself (`plate_display`, `zone_name`). Arvand → **خوزستان / اهواز**;
+Kish·Qeshm → هرمزگان, Maku → آذربایجان غربی, Aras → اردبیل, Anzali → گیلان, Chabahar → سیستان و
+بلوچستان. Edit `province`/`city` per zone in `engine/free_zones.py`.
 Other zones' temporary-import codes (Kish 21, Qeshm 25, Maku 47, Aras 58, Anzali 69, Chabahar 81) come
 from the RAHVAR directive and are included.
 
@@ -499,7 +523,8 @@ dashboard showed a **404** for every snapshot while the row still existed in the
 ## 13. Limitations & attribution
 
 * Plate layouts modelled: national (`DD L DDD RR`) and free-zone (same layout, zone code, or
-  letter-less `DDDDD RR`). Motorcycle, temporary-export and old-style five-digit plates are not modelled.
+  letter-less `DDDDD RR`, read line by line on two-line plates). Motorcycle, temporary-export and
+  old-style five-digit plates are not modelled.
 * Heavy rain/snow, plates <50 px wide and severely motion-blurred night frames will be missed rather than
   misread — the confidence gates are there to avoid false positives.
 * Region-code → province mapping follows public regional numbering lists; a few codes were reassigned

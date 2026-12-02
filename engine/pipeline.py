@@ -23,6 +23,25 @@ except Exception:  # pragma: no cover - Pillow missing/older
 from .vehicle_gate import VehicleGate, crop_pad
 from . import region as region_mod
 
+# A national plate crop is a long strip (~4.5:1); a two-line free-zone plate is
+# closer to a square (~1.6:1). Only crops under this aspect are cut in half.
+TWO_LINE_MAX_ASPECT = 3.4
+
+
+def split_plate_lines(crop: np.ndarray, overlap: float = 0.10) -> tuple[np.ndarray, np.ndarray]:
+    """Top and bottom line of a two-line (free-zone) plate crop.
+
+    Arvand/Kish plates print the Persian plate on the upper line and the same
+    serial in Latin digits underneath, on a square-ish plate. A whole-plate CRNN
+    sees both lines at once and interleaves them, so the split gives it a single
+    line of text, which is what it was trained on. The strips overlap slightly so
+    a character sitting exactly on the cut survives in both.
+    """
+    h, w = crop.shape[:2]
+    mid = h // 2
+    ov = int(h * overlap)
+    return crop[0 : min(h, mid + ov), :], crop[max(0, mid - ov) : h, :]
+
 
 @dataclass
 class PlateDetection:
@@ -272,20 +291,26 @@ class ALPREngine:
             crop = box.crop(frame)
             if crop.size == 0:
                 continue
-            rd = self.reader.read_best(crop, ocr_conf)
+            rd = self._read_plate(crop, ocr_conf, freezone)
             if not rd.text or rd.confidence < ocr_conf:
                 continue
             parsed = decode_full(parse_plate(rd.text, freezone), freezone)
+            # A plate is 5-10 characters: 8-10 national (2+letter+3+2, "الف" is
+            # two) or 5-7 for a free-zone serial + zone code. Anything else is a
+            # sign, a watermark or a fragment, never a plate.
+            text = parsed.get("compact") or rd.text
+            if not 5 <= len(text) <= 10:
+                continue
             out.append(
                 PlateDetection(
-                    plate=rd.text,
+                    plate=text,
                     display=pretty(parsed),
                     parsed=parsed,
                     det_conf=round(box.conf, 4),
                     ocr_conf=round(rd.confidence, 4),
                     bbox=(box.x1, box.y1, box.x2, box.y2),
                     crop=crop,
-                    text=rd.text,
+                    text=text,
                     raw_plate=rd.text,
                     vehicle=tags.get((box.x1, box.y1, box.x2, box.y2), ""),
                     refined=refined_flags.get(idx, False),
@@ -301,6 +326,64 @@ class ALPREngine:
                     d.display = pretty(d.parsed)
 
         return out, round((time.perf_counter() - t0) * 1000, 1)
+
+    def _read_plate(self, crop: np.ndarray, ocr_conf: float, freezone: str | None):
+        """Read a plate crop whole; on a two-line plate read each line instead.
+
+        National plates always decode in one pass. Free-zone plates (Arvand,
+        Kish…) print **two** lines — the Persian plate on top, the same serial in
+        Latin digits below — and the whole-crop read interleaves them. When the
+        full read is not a legal layout and the crop is square-ish, each half is
+        read on its own and the best decode wins.
+
+        Length is the discriminator the operators use: a national plate is 8-10
+        characters (2 digits + letter + 3 digits + 2-digit code, "الف" is two),
+        a free-zone serial is 5-7 (5 digits + zone code, no middle letter).
+        """
+        zone_mode = bool(freezone and freezone != "national")
+        best = self.reader.read_best(crop, ocr_conf)
+        best_parsed = parse_plate(best.text, freezone) if best.text else {"valid": False}
+        # A national plate reads in one pass. In free-zone mode a whole-crop read
+        # can look valid (77ع59333: the second line's edge becomes a stray letter)
+        # while the single-line crop is the clean serial, so keep looking.
+        if not best.text or (best_parsed.get("valid") and not zone_mode):
+            return best
+
+        h, w = crop.shape[:2]
+        if h < 16 or w < 24 or w / max(1, h) > TWO_LINE_MAX_ASPECT:
+            return best
+
+        # A half-line threshold a little under the whole-plate one: the strip is
+        # smaller, so each character carries less evidence.
+        line_conf = max(0.2, ocr_conf - 0.10)
+
+        def score(read) -> tuple[int, float]:
+            if not read.text:
+                return (0, 0.0)
+            p = parse_plate(read.text, freezone)
+            if zone_mode and p.get("plate_type") == "freezone" and p.get("valid"):
+                return (3, read.confidence)
+            if p.get("valid"):
+                return (2, read.confidence)
+            digits = sum(c.isdigit() for c in read.text)
+            # 5-7 characters is a free-zone serial; anything else is not a plate.
+            if 5 <= len(read.text) <= 7 and digits >= len(read.text) - 1:
+                return (1, read.confidence)
+            return (0, read.confidence)
+
+        best_score = score(best)
+        if best_score[0] >= 3:      # already a clean free-zone serial
+            return best
+        for line in split_plate_lines(crop):
+            if line.size == 0:
+                continue
+            r = self.reader.read_best(line, line_conf)
+            if r.confidence < line_conf:
+                continue
+            s = score(r)
+            if s > best_score:
+                best, best_score = r, s
+        return best
 
     def process_image(self, bgr: np.ndarray) -> tuple[List[PlateDetection], float]:
         return self.process_frame(bgr)

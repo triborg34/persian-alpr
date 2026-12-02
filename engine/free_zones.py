@@ -6,6 +6,10 @@ the blue strip. For Arvand (اروند) the published codes are:
 
     33 شخصی (۱) · 34 عمومی · 35 دولتی · 36 شخصی (۲) · 37 گذر موقت
 
+Every zone also carries the province and city it physically sits in, so a
+free-zone read lands in the same province/city columns as a national plate
+(Arvand is in Khuzestan — the operators file all of them under خوزستان / اهواز).
+
 The other zones' temporary-import codes come from the RAHVAR directive:
 Kish 21 · Qeshm 25 · Maku 47 · Aras 58 · Anzali 69 · Chabahar 81.
 Free-zone "permanent" codes are also quoted as 71–77 and 61–63 in public lists,
@@ -20,6 +24,8 @@ FREE_ZONES: Dict[str, dict] = {
     "arvand": {
         "name": "منطقه آزاد اروند",
         "name_en": "Arvand",
+        "province": "خوزستان",
+        "city": "اهواز",
         "codes": {"33", "34", "35", "36", "37"},
         "usage": {
             "33": "شخصی ۱",
@@ -32,36 +38,48 @@ FREE_ZONES: Dict[str, dict] = {
     "kish": {
         "name": "منطقه آزاد کیش",
         "name_en": "Kish",
+        "province": "هرمزگان",
+        "city": "کیش",
         "codes": {"21", "71", "72"},
         "usage": {"21": "گذر موقت", "71": "شخصی ۱", "72": "شخصی ۲"},
     },
     "qeshm": {
         "name": "منطقه آزاد قشم",
         "name_en": "Qeshm",
+        "province": "هرمزگان",
+        "city": "قشم",
         "codes": {"25", "73"},
         "usage": {"25": "گذر موقت", "73": "شخصی"},
     },
     "maku": {
         "name": "منطقه آزاد ماکو",
         "name_en": "Maku",
+        "province": "آذربایجان غربی",
+        "city": "ماکو",
         "codes": {"47", "74"},
         "usage": {"47": "گذر موقت", "74": "شخصی"},
     },
     "aras": {
         "name": "منطقه آزاد ارس",
         "name_en": "Aras",
+        "province": "اردبیل",
+        "city": "پارس‌آباد",
         "codes": {"58", "75"},
         "usage": {"58": "گذر موقت", "75": "شخصی"},
     },
     "anzali": {
         "name": "منطقه آزاد انزلی",
         "name_en": "Anzali",
+        "province": "گیلان",
+        "city": "بندر انزلی",
         "codes": {"69", "76"},
         "usage": {"69": "گذر موقت", "76": "شخصی"},
     },
     "chabahar": {
         "name": "منطقه آزاد چابهار",
         "name_en": "Chabahar",
+        "province": "سیستان و بلوچستان",
+        "city": "چابهار",
         "codes": {"81", "77"},
         "usage": {"81": "گذر موقت", "77": "شخصی"},
     },

@@ -237,10 +237,25 @@ def test_freezones() -> None:
     check("freezone detected", p["plate_type"] == "freezone", p["plate_type"])
     check("freezone valid", p["valid"] is True)
     check("serial split", p["serial"] == "45673", p.get("serial"))
-    check("zone province", p["province"] == "منطقه آزاد اروند", p["province"])
+    check("zone province", p["province"] == "خوزستان", p["province"])
+    check("zone city", p.get("area") == "اهواز", p.get("area"))
+    check("zone name kept", p.get("zone_name") == "منطقه آزاد اروند", p.get("zone_name"))
     check("usage from zone code", p["usage"] == "شخصی ۱", p["usage"])
     check("temporary transit code 37", decode_full(parse_plate("4567337", "arvand"), "arvand")["usage"] == "گذر موقت")
     check("pretty freezone", "اروند" in pretty(p), pretty(p))
+
+    # a two-line crop is cut in half; the halves overlap so a glyph on the cut survives
+    import numpy as np
+
+    from engine.pipeline import split_plate_lines, TWO_LINE_MAX_ASPECT
+
+    strip = np.zeros((40, 200, 3), dtype=np.uint8)
+    strip[:20] = 255
+    top, bottom = split_plate_lines(strip)
+    check("two-line split halves", top.shape[1] == 200 and bottom.shape[1] == 200)
+    check("two-line split sees both lines", int(top.mean()) > 200 > int(bottom.mean()))
+    check("two-line split overlaps", top.shape[0] + bottom.shape[0] > strip.shape[0])
+    check("single-line aspect not split", 4.5 > TWO_LINE_MAX_ASPECT)
 
     # without a zone selected a letter-less read must stay incomplete
     check("letterless rejected nationally", parse_plate("4567333", None)["valid"] is False)
