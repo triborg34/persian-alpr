@@ -1,0 +1,24 @@
+# OpenVINO variant: same app, ONNX Runtime runs through Intel's OpenVINO EP.
+# No CUDA layers, no NVIDIA runtime — works on any Intel CPU, and optionally on
+# an Intel iGPU or NPU.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.openvino.yml up --build
+#
+# Measured on 4 vCPU: 133-140 ms -> 64 ms per frame (~2.1x), see README §6.
+services:
+  alpr:
+    build:
+      context: .
+      args:
+        # REPLACES the onnxruntime wheel in the image (the Dockerfile uninstalls it first)
+        ORT_PACKAGE: onnxruntime-openvino
+    environment:
+      ALPR_PROVIDER: "openvino"
+      ALPR_OV_DEVICE: "CPU"          # GPU.0 / NPU / AUTO:GPU,CPU on the right hardware
+      ALPR_OV_CACHE: "/data/ov-cache" # compiled graph survives a container restart
+    # ---- Intel iGPU inside Docker: uncomment both the devices and the group_add
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # group_add:
+    #   - "video"
+    #   - "render"

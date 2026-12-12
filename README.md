@@ -45,7 +45,8 @@ NMS, and it survives the broken/tilted plates that character detectors drop.
 
 Published figures for these weights: detector mAP@0.5 ≈ 0.99 on held-out real frames, reader 93 %
 whole-plate in training / 98 % on real photos, 95.9 % → 97.7 % end-to-end with the fallback detector.
-Measured on this build (4 vCPU, no GPU): **35–120 ms per frame**, ~20–28 fps on a 640×480 gate frame.
+Measured on this build (4 vCPU, no GPU): **35–120 ms per frame**, ~20–28 fps on a 640×480 gate frame —
+**twice that with the OpenVINO EP** (median 64 ms, see §6).
 
 **Engine modules** (`engine/`)
 
@@ -348,8 +349,8 @@ python scripts/trt_build.py                                   # builds & caches 
 ALPR_PROVIDER=tensorrt ./run.sh                               # or: ALPR_PROVIDER=auto
 ```
 
-`auto` (the default) picks TensorRT if the EP is present, else CUDA, else CPU — a broken GPU install
-can never take the service down, it just falls back. TensorRT engines are compiled once per model+shape
+`auto` (the default) picks TensorRT if the EP is present, else CUDA, else OpenVINO, else CPU — a broken
+GPU/OpenVINO install can never take the service down, it just falls back and says so on stdout. TensorRT engines are compiled once per model+shape
 and cached in `ALPR_TRT_CACHE` (`data/trt-cache`), FP16 by default (`ALPR_TRT_FP16=0` for FP32).
 `GET /api/health` reports `compute.sessions`, i.e. exactly which provider each model is running on.
 
@@ -364,14 +365,56 @@ python scripts/check_gpu.py     # what can this machine actually do?
 .\run.ps1 -Gpu                  # ALPR_PROVIDER=auto for that process, then start
 ```
 
+### OpenVINO — CPU speed-up without a GPU
+
+A plain Intel/AMD desktop CPU runs the plates models through the stock ONNX Runtime CPU kernel. The
+**OpenVINO EP** compiles the same ONNX graphs for the Intel CPU and needs no model conversion:
+
+```bash
+pip install -r requirements.txt
+pip uninstall -y onnxruntime && pip install -r requirements-openvino.txt   # REPLACES the cpu wheel
+python scripts/check_gpu.py                  # shows the EP and the device it will use
+python scripts/bench_providers.py            # cpu vs openvino, one process each
+ALPR_PROVIDER=openvino ./run.sh              # or leave it unset — `auto` uses the EP when present
+```
+
+Measured on this repo's 10 reference frames (**4 vCPU, no GPU**):
+
+| provider | median | min | p95 | throughput | speed-up |
+| --- | --- | --- | --- | --- | --- |
+| CPU EP (`onnxruntime`) | 133–140 ms | 110 ms | 213–223 ms | ~7.2–7.5 fps | — |
+| OpenVINO EP, `ALPR_OV_DEVICE=CPU` | **64 ms** | 61 ms | 117 ms | **15.6 fps** | **2.1×** |
+
+Plate reads are identical (same weights, same decode); `tests/smoke.py` passes on both. Two notes from
+the measurements: `ALPR_OV_THREADS` made no difference at 4 vCPU (leave it unset), and
+`ALPR_OV_STREAMS=2` made it **slower** (117 ms) — don't set it for this workload. `ALPR_OV_STATIC_SHAPES=1`
+is within noise (64.0 vs 64.3 ms) even though two of the graphs have symbolic shapes.
+
+The EP also reaches an **Intel iGPU or NPU** (`ALPR_OV_DEVICE=GPU.0` / `NPU` / `AUTO:GPU,CPU`), which is a
+cheap upgrade on a mini-PC — but measure it: the graphs are small and iGPU launch overhead can eat the win.
+
+Docker: `docker compose -f docker-compose.yml -f docker-compose.openvino.yml up --build` (the Dockerfile
+already swaps the wheel through `ORT_PACKAGE`), no extra CUDA layers. An iGPU needs `/dev/dri` mapped —
+see the comments in that compose file.
+
 | Env var | Default | Meaning |
 | --- | --- | --- |
-| `ALPR_PROVIDER` | `auto` | `auto` \| `tensorrt` \| `cuda` \| `cpu` |
+| `ALPR_PROVIDER` | `auto` | `auto` \| `tensorrt` \| `cuda` \| `openvino` \| `cpu` (`ov`/`intel` are aliases) |
+| `ALPR_OV_DEVICE` | `CPU` | OpenVINO target: `CPU` \| `GPU`/`GPU.0` \| `NPU` \| `AUTO:GPU,CPU` \| `HETERO:GPU,CPU` |
+| `ALPR_OV_CACHE` | `data/ov-cache` | compiled-graph cache (restart does not recompile) |
+| `ALPR_OV_THREADS` | OpenVINO default | inference threads (unset is fastest here) |
+| `ALPR_OV_STREAMS` | OpenVINO default | parallel streams — throughput, but 2 was slower in our runs |
+| `ALPR_OV_PRECISION` | OpenVINO default | `FP32` \| `FP16` \| `ACCURACY` |
+| `ALPR_OV_STATIC_SHAPES` | `0` | `1` = `disable_dynamic_shapes` for fully static graphs |
+| `ALPR_OV_CONFIG` | — | raw OpenVINO properties as a JSON string, passed as `load_config` |
 | `ALPR_TRT_CACHE` | `data/trt-cache` | engine/plan cache directory |
 | `ALPR_TRT_FP16` | `1` | half precision TensorRT engines |
 | `ALPR_TRT_WORKSPACE_GB` | `2` | TensorRT builder workspace |
 | `ALPR_WARMUP` | `1` | run one dummy frame per model at startup |
 | `ALPR_OFFLINE` | `0` | never touch the network; only locally fetched models are offered |
+
+`GET /api/health` → `compute` reports `openvino` and `openvino_device` next to the GPU flags, so the
+dashboard/API tells you which engine is really running.
 
 ## 7. Settings (thresholds) — تنظیمات
 

@@ -1,0 +1,13 @@
+# OpenVINO build of ONNX Runtime — for Intel CPU / iGPU / NPU acceleration.
+#
+# This package REPLACES the `onnxruntime` wheel: both install the same
+# `onnxruntime` module, so they must never be installed side by side.
+#
+#   pip install -r requirements.txt          # everything else (pulls onnxruntime)
+#   pip uninstall -y onnxruntime
+#   pip install -r requirements-openvino.txt
+#   ALPR_PROVIDER=openvino ./run.sh          # or leave it unset: `auto` uses the EP
+#
+# versions track requirements.txt (onnxruntime==1.20.1 -> OpenVINO EP 1.20.0);
+# 1.23.0 (OpenVINO 2025.3) also works if you move both pins together.
+onnxruntime-openvino==1.20.0

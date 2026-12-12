@@ -82,6 +82,28 @@ Open <http://localhost:8088/api/health> — `compute.sessions` must list the GPU
 
 The dashboard header also shows the state; `python scripts/check_gpu.py` is the quick CLI check.
 
+## 2b. Intel CPU / iGPU speed-up (OpenVINO, no GPU needed)
+
+On a normal Intel desktop or mini-PC the OpenVINO EP roughly halves the frame time (measured here:
+133–140 ms -> 64 ms per frame on 4 vCPU). It replaces the ONNX Runtime wheel; there is nothing to build.
+
+```powershell
+. .\.venv\Scripts\Activate.ps1
+pip uninstall -y onnxruntime                    # never keep both wheels together
+pip install -r requirements-openvino.txt        # onnxruntime-openvino
+python scripts/check_gpu.py                     # OpenVINOExecutionProvider = available
+python scripts/bench_providers.py               # cpu vs openvino on the sample frames
+.\run.ps1 -Provider openvino                    # or just .\run.ps1 — `auto` picks the EP up
+```
+
+Extra knobs (all optional): `ALPR_OV_DEVICE=GPU.0` for the Intel iGPU, `NPU` for a Core Ultra NPU,
+`ALPR_OV_CACHE` to move the compiled-graph cache (default `data\ov-cache`), `ALPR_OV_THREADS`,
+`ALPR_OV_STREAMS`, `ALPR_OV_PRECISION=FP16`, `ALPR_OV_CONFIG` for raw OpenVINO properties as JSON.
+Do not set `ALPR_OV_STREAMS` unless you measure a win — 2 streams was *slower* in the reference runs.
+
+The compiled graph is cached, so the extra ~0.5 s of session load happens once per model/shape and not on
+every start. A GPU box still prefers TensorRT/CUDA: `auto` tries TensorRT, CUDA, OpenVINO, then CPU.
+
 ## 3. Common Windows problems
 
 | Symptom | Cause | Fix |
@@ -89,6 +111,8 @@ The dashboard header also shows the state; `python scripts/check_gpu.py` is the 
 | `DLL load failed while importing onnxruntime_pybind11_state` | CUDA/cuDNN `bin` folders not on PATH | add them (step b), open a **new** shell |
 | provider list shows only CPU after `pip install onnxruntime-gpu` | both wheels installed / wrong one wins | `pip uninstall -y onnxruntime onnxruntime-gpu` then install only `onnxruntime-gpu` |
 | TensorRT silently falls back to CPU | `nvinfer_10*.dll` not found | set `TRT_ROOT` and add `%TRT_ROOT%\lib` to PATH |
+| `ALPR_PROVIDER=openvino` still logs `-> CPUExecutionProvider` | plain `onnxruntime` wheel installed, or both wheels present | `pip uninstall -y onnxruntime onnxruntime-openvino` then `pip install -r requirements-openvino.txt` |
+| OpenVINO slower than CPU | too many streams / threads for the box | unset `ALPR_OV_STREAMS`/`ALPR_OV_THREADS`, re-run `scripts/bench_providers.py` |
 | `Activate.ps1 cannot be loaded` | execution policy | `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` |
 | snapshots missing on the dashboard | old build wrote Persian filenames (fixed in `a482cf5`) | `pip install -r requirements.txt` is not enough — pull latest `main` |
 | camera stays "قطع" | RTSP blocked / wrong sub-stream URL | try `subtype=1`, or test the URL in VLC first |

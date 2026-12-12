@@ -14,6 +14,18 @@ for m in ("fastapi","uvicorn","onnxruntime","cv2","numpy","multipart","huggingfa
     importlib.import_module(m)
 EOF
 
+# OpenVINO EP is a separate wheel that REPLACES onnxruntime; fail loudly, not at the first frame.
+case "${ALPR_PROVIDER:-auto}" in
+  openvino|ov|intel)
+    if ! $PY -c "import onnxruntime as o; raise SystemExit(0 if 'OpenVINOExecutionProvider' in o.get_available_providers() else 1)" 2>/dev/null; then
+      echo "    ALPR_PROVIDER=$ALPR_PROVIDER but the OpenVINO EP is missing. Install it with:"
+      echo "      pip uninstall -y onnxruntime && pip install -r requirements-openvino.txt"
+      exit 1
+    fi
+    echo "==> OpenVINO EP ready (device: ${ALPR_OV_DEVICE:-CPU})"
+    ;;
+esac
+
 echo "==> fetching models"
 ZIP_FLAG=""
 if [ "${ALPR_FETCH_ZIP:-0}" = "1" ]; then

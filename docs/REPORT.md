@@ -157,6 +157,31 @@ fields, filling 84 + د + 95343 and saving produced the row `۸۴د۹۵۳۴۳ | 
 «علی رضایی ثبت شد — اصفهان / شاهین‌شهر و میمه», and the report row plus the detail tag then showed the
 person. API payload confirmed: `person: {first_name: علی, family: رضایی, vehicle: سواری, list_type: whitelist}`.
 
+## 8g. Round 13 — OpenVINO EP (2.1x on the same CPU)
+
+The engine always went through `engine/ort_providers.py`, so adding Intel's OpenVINO EP is a chain entry,
+not an engine change: `auto` is now **TensorRT -> CUDA -> OpenVINO -> CPU**. `pip install
+onnxruntime-openvino` replaces the `onnxruntime` wheel (same `onnxruntime` module, so never both) and the
+EP compiles the existing ONNX graphs — no re-export, no PyTorch, no model conversion.
+
+| provider | median | min | p95 | throughput |
+|---|---|---|---|---|
+| CPU EP | 133–140 ms | 110 ms | 213–223 ms | 7.2–7.5 fps |
+| OpenVINO EP (`ALPR_OV_DEVICE=CPU`) | **64 ms** | 61 ms | 117 ms | **15.6 fps** |
+
+10 reference frames, 4 vCPU, one process per provider (`scripts/bench_providers.py`). Reads are identical
+and `tests/smoke.py` passes on both.
+
+* **Bug found while wiring it up:** `make_session()` built `provider_options` by *filtering out* the empty
+  CPU dict, so the list was shorter than `providers` and ORT raised on every TRT/CUDA box — the failure
+  was swallowed by the `except` branch, so a GPU machine has been silently running on CPU. Options are now
+  built one-per-provider, and the fallback prints which EP failed and why.
+* **Measured, not assumed, for the knobs:** `num_of_threads=4` = no change at 4 vCPU; `num_streams=2`
+  = 117 ms (worse); `disable_dynamic_shapes` = 64.0 vs 64.3 ms (noise) even though `plate_yolo.onnx` and
+  `ocr_crnn.onnx` carry symbolic `batch/height/width/anchors`.
+* `GET /api/health` → `compute` now reports `openvino` and `openvino_device`, and `scripts/check_gpu.py`
+  shows the EP, its device and the graph cache.
+
 ## 9. Known limitations
 
 ## 8c. Round 9 — the hard frames (small, distant, fast)

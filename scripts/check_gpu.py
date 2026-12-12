@@ -59,6 +59,19 @@ def find_trt_libs() -> list[str]:
     return sorted(set(hits))[:6]
 
 
+def openvino_info() -> dict:
+    """What the OpenVINO runtime (the engine under the ORT EP) can see."""
+    info: dict = {"version": None, "devices": [], "error": None}
+    try:
+        import openvino as ov  # bundled with onnxruntime-openvino
+
+        info["version"] = getattr(ov, "__version__", "?")
+        info["devices"] = list(ov.Core().available_devices)
+    except Exception as exc:
+        info["error"] = str(exc)[:160]
+    return info
+
+
 def main() -> int:
     import onnxruntime as ort
 
@@ -82,9 +95,29 @@ def main() -> int:
 
     hr("execution providers")
     avail = ort.get_available_providers()
-    for p in ("TensorrtExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"):
+    for p in (
+        "TensorrtExecutionProvider",
+        "CUDAExecutionProvider",
+        "OpenVINOExecutionProvider",
+        "CPUExecutionProvider",
+    ):
         print(f"  {p:<28}{'available' if p in avail else 'NOT available'}")
     print(f"  all: {avail}")
+
+    hr("OpenVINO")
+    ov_avail = "OpenVINOExecutionProvider" in avail
+    info = openvino_info()
+    if not ov_avail:
+        print("  ONNX Runtime has no OpenVINO EP (this is the plain `onnxruntime` or -gpu wheel)")
+    else:
+        print("  OpenVINO EP : available")
+        if info["version"]:
+            print(f"  openvino    : {info['version']}")
+            print(f"  devices     : {', '.join(info['devices']) or '(none reported)'}")
+        else:
+            print("  openvino    : runtime is bundled with the EP (pip install openvino to list devices)")
+        print(f"  device used : ALPR_OV_DEVICE={os.environ.get('ALPR_OV_DEVICE', 'CPU')}")
+        print(f"  graph cache : {os.environ.get('ALPR_OV_CACHE', 'data/ov-cache')}")
 
     hr("TensorRT libraries")
     libs = find_trt_libs()
@@ -99,18 +132,23 @@ def main() -> int:
         print("  ALPR_PROVIDER=tensorrt  -> ready")
     elif "CUDAExecutionProvider" in avail and gpus:
         print("  ALPR_PROVIDER=cuda      -> ready (TensorRT not available)")
+    elif ov_avail:
+        version = info["version"] or "bundled runtime"
+        print(f"  ALPR_PROVIDER=openvino  -> ready (CPU via OpenVINO EP, {version})")
     else:
-        print("  CPU only. To enable the GPU:")
+        print("  CPU only (plain ONNX Runtime). Either:")
+        print("    GPU   : pip uninstall -y onnxruntime && pip install onnxruntime-gpu")
         if platform.system() == "Windows":
-            print("    pip uninstall -y onnxruntime && pip install onnxruntime-gpu")
-            print("    install CUDA 12.x + cuDNN 9 (add their bin dirs to PATH), restart the shell")
-        else:
-            print("    pip uninstall -y onnxruntime && pip install onnxruntime-gpu")
-        print("  Then re-run this script; `python scripts/trt_build.py` after that.")
+            print("            install CUDA 12.x + cuDNN 9 (add their bin dirs to PATH), restart the shell")
+        print("    Intel CPU/iGPU (faster, no GPU needed):")
+        print("            pip uninstall -y onnxruntime && pip install -r requirements-openvino.txt")
+        print("  Then re-run this script; `python scripts/bench_providers.py` measures the gain.")
 
     hr("active ALPR config")
     print(f"  ALPR_PROVIDER = {os.environ.get('ALPR_PROVIDER', '(unset -> auto)')}")
     print(f"  ALPR_TRT_CACHE = {os.environ.get('ALPR_TRT_CACHE', 'data/trt-cache')}")
+    print(f"  ALPR_OV_DEVICE = {os.environ.get('ALPR_OV_DEVICE', 'CPU')}")
+    print(f"  ALPR_OV_CACHE  = {os.environ.get('ALPR_OV_CACHE', 'data/ov-cache')}")
     return 0
 
 

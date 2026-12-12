@@ -1,16 +1,17 @@
 # Persian ALPR launcher for Windows (PowerShell)
 #
-#   .\run.ps1                  # CPU, http://localhost:8088
-#   .\run.ps1 -Gpu             # attach the GPU (needs onnxruntime-gpu, see docs/WINDOWS.md)
-#   .\run.ps1 -Provider cuda   # force CUDA instead of TensorRT
-#   .\run.ps1 -Port 9000 -Dev  # other port, vite dev server on :5173
+#   .\run.ps1                    # CPU, http://localhost:8088
+#   .\run.ps1 -Gpu               # attach the GPU (needs onnxruntime-gpu, see docs/WINDOWS.md)
+#   .\run.ps1 -Provider cuda     # force CUDA instead of TensorRT
+#   .\run.ps1 -Provider openvino # Intel CPU/iGPU/NPU speed-up (needs onnxruntime-openvino)
+#   .\run.ps1 -Port 9000 -Dev    # other port, vite dev server on :5173
 #
 # If PowerShell blocks the script once, allow it for this session:
 #   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 param(
     [switch]$Gpu,
-    [ValidateSet("auto", "tensorrt", "cuda", "cpu", "")]
+    [ValidateSet("auto", "tensorrt", "cuda", "openvino", "cpu", "")]
     [string]$Provider = "",
     [int]$Port = 8088,
     [switch]$Dev
@@ -39,6 +40,14 @@ if ($Gpu) {
 if ($Provider) {
     $env:ALPR_PROVIDER = $Provider
     Write-Host "==> ALPR_PROVIDER=$Provider" -ForegroundColor Green
+}
+
+if ($env:ALPR_PROVIDER -in @("openvino", "ov", "intel")) {
+    & $py -c "import onnxruntime as o; raise SystemExit(0 if 'OpenVINOExecutionProvider' in o.get_available_providers() else 1)" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "    the OpenVINO EP is missing - install it with:" -ForegroundColor Yellow
+        Write-Host "      pip uninstall -y onnxruntime; pip install -r requirements-openvino.txt" -ForegroundColor Yellow
+    }
 }
 
 Write-Host "==> fetching models" -ForegroundColor Cyan

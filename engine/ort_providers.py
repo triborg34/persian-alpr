@@ -3,10 +3,22 @@
 The whole engine goes through `make_session()`, so moving to a GPU box is a
 matter of setting one environment variable — no code changes, no re-export.
 
-    ALPR_PROVIDER=auto       # default: TensorRT -> CUDA -> CPU, first available
+    ALPR_PROVIDER=auto       # default: TensorRT -> CUDA -> OpenVINO -> CPU
     ALPR_PROVIDER=tensorrt   # force TensorRT (falls back to CPU if missing)
     ALPR_PROVIDER=cuda       # force CUDA
+    ALPR_PROVIDER=openvino   # force the OpenVINO EP (Intel CPU, iGPU or NPU)
     ALPR_PROVIDER=cpu        # force CPU
+
+OpenVINO notes
+--------------
+* Needs `pip install onnxruntime-openvino` **instead of** `onnxruntime` (both ship
+  the same `onnxruntime` module, so only one may be installed). It is a drop-in:
+  no model conversion, no code change — the EP compiles the same ONNX graph for
+  the Intel CPU and is typically 1.5-2.5x faster than the plain CPU EP here.
+* `onnxruntime-gpu` does not contain it; on a CUDA box TensorRT/CUDA still win.
+* ``ALPR_OV_DEVICE`` picks the device (``CPU`` by default, ``GPU`` for the Intel
+  iGPU, ``NPU``, or ``AUTO:GPU,CPU``). The compiled graph is cached in
+  ``ALPR_OV_CACHE`` so a restart does not pay the compile cost again.
 
 TensorRT notes
 --------------
@@ -38,9 +50,71 @@ def _trt_cache_dir() -> str:
     return path
 
 
+OPENVINO = "OpenVINOExecutionProvider"
+
+
+def _ov_cache_dir() -> str:
+    path = os.environ.get(
+        "ALPR_OV_CACHE",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "ov-cache"),
+    )
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        pass  # read-only install: OpenVINO just recompiles on every start
+    return path
+
+
+def _flag(name: str, default: str = "0") -> bool:
+    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _positive_int(name: str) -> str:
+    """Provider options are strings; a blank/garbage env var means 'leave it to OpenVINO'."""
+    raw = os.environ.get(name, "").strip()
+    return str(int(raw)) if raw.isdigit() and int(raw) > 0 else ""
+
+
+def openvino_options() -> dict:
+    """Provider options for the OpenVINO EP, every one overridable from the environment.
+
+    All OpenVINO devices (CPU, GPU, NPU) take the same option dict; only
+    ``device_type`` differs, so a box can be switched between them without a code
+    change. Numeric values are passed as strings, which is what ORT validates.
+    """
+    opts: dict = {
+        "device_type": (os.environ.get("ALPR_OV_DEVICE", "CPU").strip() or "CPU"),
+        "cache_dir": _ov_cache_dir(),
+    }
+    threads = _positive_int("ALPR_OV_THREADS")
+    if threads:
+        opts["num_of_threads"] = threads
+    streams = _positive_int("ALPR_OV_STREAMS")
+    if streams:
+        opts["num_streams"] = streams
+    precision = os.environ.get("ALPR_OV_PRECISION", "").strip().upper()
+    if precision in ("FP32", "FP16", "ACCURACY"):
+        opts["precision"] = precision
+    if _flag("ALPR_OV_STATIC_SHAPES"):
+        # the plates models are fixed-shape; turning the dynamic path off lets
+        # OpenVINO compile one static graph instead of an upper-bound one
+        opts["disable_dynamic_shapes"] = "true"
+    extra = os.environ.get("ALPR_OV_CONFIG", "").strip()
+    if extra:
+        import json
+
+        try:
+            json.loads(extra)  # ORT wants a JSON *string* here: validate, then pass through
+            opts["load_config"] = extra
+        except ValueError:
+            print(f"[alpr] ALPR_OV_CONFIG is not valid JSON, ignoring: {extra[:60]}")
+    return opts
+
+
 def provider_chain() -> List[Tuple[str, dict]]:
     """Return [(provider, options), ...] in preference order, CPU always last."""
     want = os.environ.get("ALPR_PROVIDER", "auto").strip().lower()
+    want = {"ov": "openvino", "intel": "openvino", "openvino-gpu": "openvino"}.get(want, want)
     if want == "cpu":
         return [("CPUExecutionProvider", {})]
 
@@ -83,6 +157,9 @@ def provider_chain() -> List[Tuple[str, dict]]:
             )
         )
 
+    if want in ("auto", "openvino") and OPENVINO in avail:
+        chain.append((OPENVINO, openvino_options()))
+
     chain.append(("CPUExecutionProvider", {}))
     _ = platform  # keep import cheap/quiet
     return chain
@@ -90,7 +167,14 @@ def provider_chain() -> List[Tuple[str, dict]]:
 
 def make_session(model_path: str, threads: int = 0) -> ort.InferenceSession:
     """Create an InferenceSession using the best available provider."""
-    key = f"{model_path}|{threads}"
+    chain = provider_chain()
+    providers = [p for p, _ in chain]
+    # One options dict per provider, in the same order: ORT rejects a list whose
+    # length differs from `providers`. Dropping the empty CPU dict (as this code
+    # used to) therefore made every TensorRT/CUDA build fall silently back to CPU.
+    provider_options = [dict(o) for _, o in chain]
+
+    key = f"{model_path}|{threads}|{','.join(providers)}"
     if key in _cached:
         return _cached[key]
 
@@ -102,16 +186,19 @@ def make_session(model_path: str, threads: int = 0) -> ort.InferenceSession:
     if os.environ.get("ALPR_ORT_LOG", "0") == "1":
         so.log_severity_level = 1
 
-    chain = provider_chain()
-    providers = [p for p, _ in chain]
-    provider_options = [o for _, o in chain if o] or None
+    kwargs: dict = {"providers": providers}
+    if any(provider_options):
+        kwargs["provider_options"] = provider_options
 
     try:
-        sess = ort.InferenceSession(
-            model_path, so, providers=providers, provider_options=provider_options
+        sess = ort.InferenceSession(model_path, so, **kwargs)
+    except Exception as exc:
+        # A broken TRT/CUDA/OpenVINO install must never take the service down,
+        # but it must not be silent either — say which EP was dropped and why.
+        print(
+            f"[alpr] {os.path.basename(model_path)}: {providers[0]} failed "
+            f"({str(exc)[:160]}) — falling back to CPU"
         )
-    except Exception:
-        # A broken TRT/CUDA install must never take the service down.
         sess = ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
 
     _cached[key] = sess
@@ -131,6 +218,8 @@ def active_providers() -> dict:
         "chain": [p for p, _ in chain],
         "sessions": sessions,
         "gpu": any("TensorRT" in p or "CUDA" in p for ps in sessions.values() for p in ps),
+        "openvino": any(OPENVINO in p for ps in sessions.values() for p in ps),
+        "openvino_device": os.environ.get("ALPR_OV_DEVICE", "CPU"),
         "ort_version": ort.__version__,
     }
 

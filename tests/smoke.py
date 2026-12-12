@@ -878,6 +878,93 @@ def test_date_filter_separators() -> None:
         _db.use_path(saved_path)
 
 
+def test_providers() -> None:
+    print("execution providers (cpu / openvino / auto)")
+    import os
+
+    from engine import ort_providers as P
+
+    def chain_for(value: str) -> list:
+        keep = os.environ.get("ALPR_PROVIDER")
+        os.environ["ALPR_PROVIDER"] = value
+        try:
+            return P.provider_chain()
+        finally:
+            if keep is None:
+                del os.environ["ALPR_PROVIDER"]
+            else:
+                os.environ["ALPR_PROVIDER"] = keep
+
+    cpu_chain = chain_for("cpu")
+    check("cpu forces exactly one provider", cpu_chain == [("CPUExecutionProvider", {})], str(cpu_chain))
+
+    # regression: the options list used to be filtered, so it was shorter than the
+    # provider list and ORT raised — every TRT/CUDA box silently ran on CPU.
+    for value in ("auto", "openvino", "cuda", "tensorrt"):
+        chain = chain_for(value)
+        options = [o for _, o in chain]
+        check(f"{value}: one option dict per provider", len(options) == len(chain), str(chain))
+        check(f"{value}: CPU is always last", chain[-1][0] == "CPUExecutionProvider", str(chain))
+
+    ov_chain = chain_for("openvino")
+    avail = set(P.ort.get_available_providers())
+    if P.OPENVINO in avail:
+        check("openvino EP is first when requested", ov_chain[0][0] == P.OPENVINO, str(ov_chain))
+        check("auto prefers the openvino EP over plain CPU",
+              chain_for("auto")[0][0] == P.OPENVINO, str(chain_for("auto")))
+        opts = ov_chain[0][1]
+        check("openvino targets the CPU by default", opts.get("device_type") == "CPU", str(opts))
+        check("openvino gets a cache dir", bool(opts.get("cache_dir")), str(opts))
+        for alias in ("ov", "intel"):
+            check(f"alias {alias} maps to openvino", chain_for(alias)[0][0] == P.OPENVINO, str(chain_for(alias)))
+    else:
+        print("  (onnxruntime without the OpenVINO EP: only the fallback path is checked)")
+        check("openvino request degrades to CPU", ov_chain == [("CPUExecutionProvider", {})], str(ov_chain))
+
+    # env-driven options, valid without the EP installed
+    keep_env = {k: os.environ.get(k) for k in
+                ("ALPR_OV_DEVICE", "ALPR_OV_THREADS", "ALPR_OV_STREAMS", "ALPR_OV_PRECISION", "ALPR_OV_CONFIG")}
+    try:
+        os.environ.update({"ALPR_OV_DEVICE": "GPU", "ALPR_OV_THREADS": "2",
+                           "ALPR_OV_STREAMS": "4", "ALPR_OV_PRECISION": "fp16",
+                           "ALPR_OV_CONFIG": '{"CPU":{"INFERENCE_NUM_THREADS":"3"}}'})
+        o = P.openvino_options()
+        check("device from env", o["device_type"] == "GPU", str(o))
+        check("threads from env as string", o.get("num_of_threads") == "2", str(o))
+        check("streams from env as string", o.get("num_streams") == "4", str(o))
+        check("precision normalised to upper case", o.get("precision") == "FP16", str(o))
+        check("load_config passed through as json text", "INFERENCE_NUM_THREADS" in o.get("load_config", ""), str(o))
+        os.environ["ALPR_OV_THREADS"] = "0"
+        os.environ["ALPR_OV_CONFIG"] = "not-json"
+        o2 = P.openvino_options()
+        check("zero threads dropped", "num_of_threads" not in o2, str(o2))
+        check("invalid load_config dropped", "load_config" not in o2, str(o2))
+    finally:
+        for k, v in keep_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    # a real session must still build and infer through whichever chain is active
+    import numpy as np
+
+    from engine.ort_providers import make_session
+
+    weights = os.path.join(ROOT, "models", "plate_yolo.onnx")
+    if os.path.exists(weights):
+        sess = make_session(weights)
+        name = sess.get_inputs()[0].name
+        out = sess.run(None, {name: np.zeros((1, 3, 640, 640), np.float32)})[0]
+        check("session builds and runs on the active chain", out is not None and out.shape[0] == 1,
+              f"{sess.get_providers()[0]} {getattr(out, 'shape', '')}")
+        status = P.active_providers()
+        check("health blob reports the provider", bool(status.get("sessions")), str(status["chain"]))
+        check("health blob carries the openvino flag", "openvino" in status, str(sorted(status)))
+    else:
+        print("  (models/plate_yolo.onnx not present, skipping session build)")
+
+
 def test_engine() -> None:
     print("engine")
     eng = ALPREngine(os.path.join(ROOT, "models"))
@@ -918,6 +1005,7 @@ if __name__ == "__main__":
     test_pdf_report()
     test_backup()
     test_date_filter_separators()
+    test_providers()
     test_engine()
     print()
     if FAILS:
