@@ -165,9 +165,38 @@ def provider_chain() -> List[Tuple[str, dict]]:
     return chain
 
 
+_dlls_loaded = False
+
+
+def preload_gpu_dlls() -> None:
+    """Windows: load the CUDA/cuDNN DLLs that came from the ``nvidia-*`` pip wheels.
+
+    ``pip install "onnxruntime-gpu[cuda,cudnn]"`` puts cuBLAS/cuDNN inside
+    site-packages instead of into PATH, and ORT >= 1.21 can load them for us -
+    without it the CUDA EP is advertised but fails to initialise and the session
+    silently lands on CPU. Linux finds the same libraries through
+    LD_LIBRARY_PATH/RPATH, so this is a no-op there.
+    """
+    global _dlls_loaded
+    if _dlls_loaded or os.name != "nt":
+        return
+    _dlls_loaded = True
+    if not _flag("ALPR_PRELOAD_DLLS", "1"):
+        return
+    fn = getattr(ort, "preload_dlls", None)
+    if not callable(fn):
+        return
+    try:
+        fn()
+    except Exception as exc:  # no nvidia wheels installed / not a GPU build
+        print(f"[alpr] preload_dlls skipped: {str(exc)[:160]}")
+
+
 def make_session(model_path: str, threads: int = 0) -> ort.InferenceSession:
     """Create an InferenceSession using the best available provider."""
     chain = provider_chain()
+    if chain and ("CUDA" in chain[0][0] or "Tensorrt" in chain[0][0]):
+        preload_gpu_dlls()
     providers = [p for p, _ in chain]
     # One options dict per provider, in the same order: ORT rejects a list whose
     # length differs from `providers`. Dropping the empty CPU dict (as this code
@@ -217,6 +246,9 @@ def active_providers() -> dict:
         "available": ort.get_available_providers(),
         "chain": [p for p, _ in chain],
         "sessions": sessions,
+        # gpu_chain is true as soon as the *chain* has a GPU EP, even before a
+        # session exists; `gpu` only says what the sessions actually got.
+        "gpu_chain": any("TensorRT" in name or "CUDA" in name for name, _ in chain),
         "gpu": any("TensorRT" in p or "CUDA" in p for ps in sessions.values() for p in ps),
         "openvino": any(OPENVINO in p for ps in sessions.values() for p in ps),
         "openvino_device": os.environ.get("ALPR_OV_DEVICE", "CPU"),

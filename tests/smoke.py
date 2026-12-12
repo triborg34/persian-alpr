@@ -961,6 +961,39 @@ def test_providers() -> None:
         status = P.active_providers()
         check("health blob reports the provider", bool(status.get("sessions")), str(status["chain"]))
         check("health blob carries the openvino flag", "openvino" in status, str(sorted(status)))
+        check("health blob carries gpu_chain", "gpu_chain" in status, str(sorted(status)))
+        check("no GPU EP in this chain", status["gpu_chain"] is False, str(status["chain"]))
+
+        # trt_build.py used to decide "you are on CPU" from *sessions*, which are
+        # empty until one is built, so a healthy GPU box was told to reinstall.
+        import contextlib
+        import io
+
+        import scripts.trt_build as tb
+
+        real_chain, real_argv = P.provider_chain, sys.argv
+        P.provider_chain = lambda: [("CUDAExecutionProvider", {}), ("CPUExecutionProvider", {})]
+        P._cached.clear()
+        buf = io.StringIO()
+        sys.argv = ["trt_build.py", "--models", os.path.join(ROOT, "no-such-models")]
+        try:
+            with contextlib.redirect_stdout(buf):
+                tb.main()
+        except SystemExit:
+            pass
+        finally:
+            P.provider_chain, sys.argv = real_chain, real_argv
+            P._cached.clear()
+        out = buf.getvalue()
+        P.provider_chain = lambda: [("CUDAExecutionProvider", {}), ("CPUExecutionProvider", {})]
+        check("gpu_chain true with a CUDA EP in the chain", P.active_providers()["gpu_chain"] is True)
+        P.provider_chain = real_chain
+        check("trt_build does not cry CPU when a GPU EP is in the chain",
+              "No TensorRT/CUDA provider in the chain" not in out, out[:120].replace("\n", " "))
+        check("trt_build explains what each session got",
+              "what each session really got" in out, out[:120].replace("\n", " "))
+        check("trt_build points at fetch_models for missing weights",
+              "fetch_models.py" in out, out[-120:].replace("\n", " "))
     else:
         print("  (models/plate_yolo.onnx not present, skipping session build)")
 

@@ -23,16 +23,25 @@ The engine talks to ONNX Runtime, so "using the GPU" = giving ONNX Runtime a GPU
 libraries. Four steps, once:
 
 ```powershell
-# a) GPU build of ONNX Runtime (replaces the CPU wheel)
-pip uninstall -y onnxruntime
-pip install onnxruntime-gpu
+# a) GPU build of ONNX Runtime — REMOVE BOTH FIRST, they share the `onnxruntime`
+#    package. Keeping onnxruntime (CPU) next to onnxruntime-gpu overwrites the
+#    GPU DLLs, and the EPs then fail to initialise.
+pip uninstall -y onnxruntime onnxruntime-gpu
+pip install "onnxruntime-gpu[cuda,cudnn]"
 
-# b) CUDA 12.x + cuDNN 9 for ONNX Runtime 1.19-1.23
-#    install the NVIDIA runtimes, then make sure these folders are on PATH:
-#      C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.x\bin
+# b) CUDA + cuDNN. Which ones depends on the ONNX Runtime version:
+#      ORT <= 1.26 : CUDA 12.8, cuDNN 9.x
+#      ORT >= 1.27 : CUDA 13.0, cuDNN 9.x   (the PyPI wheel is a cu13 build)
+#    The [cuda,cudnn] extra above pulls the nvidia-* wheels (cu13 runtime, cuDNN
+#    9) into site-packages; ORT loads them itself on Windows, so nothing has to
+#    go on PATH. To use a full NVIDIA install instead, unset the extra and point
+#    PATH at it (System Properties -> Environment Variables -> Path):
+#      C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.x\bin
 #      C:\Program Files\NVIDIA\CUDNN\v9.x\bin
-#    (System Properties -> Environment Variables -> Path, or in the current shell:)
-$env:PATH = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.4\bin;C:\Program Files\NVIDIA\CUDNN\v9.7\bin;" + $env:PATH
+$env:PATH = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.0\bin;C:\Program Files\NVIDIA\CUDNN\v9.10\bin;" + $env:PATH
+#    A 13.x driver (CUDA UMD 13.x) runs a 13.0 build; a 12.8 build needs a driver
+#    that supports CUDA 12.8. Set ALPR_PRELOAD_DLLS=0 to stop the automatic
+#    nvidia-wheel preload and manage the DLLs yourself.
 
 # c) optional but fastest: TensorRT 10.x — unzip, then point TRT_ROOT at it
 $env:TRT_ROOT = "C:\TensorRT-10.7.0"
@@ -109,6 +118,8 @@ every start. A GPU box still prefers TensorRT/CUDA: `auto` tries TensorRT, CUDA,
 | Symptom | Cause | Fix |
 |---|---|---|
 | `DLL load failed while importing onnxruntime_pybind11_state` | CUDA/cuDNN `bin` folders not on PATH | add them (step b), open a **new** shell |
+| providers list CUDA but every session runs on CPU | `onnxruntime` (CPU) also installed, or cuDNN/cuBLAS DLLs not loadable | `pip uninstall -y onnxruntime onnxruntime-gpu` then `pip install "onnxruntime-gpu[cuda,cudnn]"`; `make_session()` now prints which EP failed and why |
+| `scripts/trt_build.py` says "missing: models\plate_yolo.onnx" | weights not fetched | `python scripts/fetch_models.py` |
 | provider list shows only CPU after `pip install onnxruntime-gpu` | both wheels installed / wrong one wins | `pip uninstall -y onnxruntime onnxruntime-gpu` then install only `onnxruntime-gpu` |
 | TensorRT silently falls back to CPU | `nvinfer_10*.dll` not found | set `TRT_ROOT` and add `%TRT_ROOT%\lib` to PATH |
 | `No matching distribution found for onnxruntime-gpu` | the version is older than the interpreter (or CUDA 11) | install unpinned: cp314 wheels exist from onnxruntime-gpu 1.24.1; CUDA 11 has no 3.14 build |

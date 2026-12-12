@@ -358,6 +358,21 @@ Leave `onnxruntime-gpu` unpinned: the wheel follows the interpreter (cp314 build
 Python 3.14 is fine here — unlike the OpenVINO EP below). What does *not* exist is a CUDA 11 build for
 Python 3.14; that combination needs 3.13.
 
+Two things bite on Windows: **never keep `onnxruntime` and `onnxruntime-gpu` in the same environment**
+(they share the `onnxruntime` package, so the CPU wheel's DLLs overwrite the GPU ones and every session
+lands on CPU while the EP is still advertised), and ORT **1.27+ is a CUDA 13.0 / cuDNN 9 build**
+(`1.32.0` needs CUDA 13). The shortest path:
+
+```bash
+pip uninstall -y onnxruntime onnxruntime-gpu
+pip install "onnxruntime-gpu[cuda,cudnn]"   # pulls the cu13 runtime + cuDNN 9 wheels
+python scripts/trt_build.py                 # per-model table: the EP each session really got
+```
+
+`scripts/trt_build.py` prints the chain, then one row per model with the provider its session actually
+got — a fallback after a DLL problem shows up there, with `make_session()` printing the failed EP and the
+reason above the table. `ALPR_PRELOAD_DLLS=0` turns off the automatic nvidia-wheel preload.
+
 `auto` (the default) picks TensorRT if the EP is present, else CUDA, else OpenVINO, else CPU — a broken
 GPU/OpenVINO install can never take the service down, it just falls back and says so on stdout. TensorRT engines are compiled once per model+shape
 and cached in `ALPR_TRT_CACHE` (`data/trt-cache`), FP16 by default (`ALPR_TRT_FP16=0` for FP32).

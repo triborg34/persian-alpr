@@ -44,17 +44,27 @@ def main() -> int:
     print(f"onnxruntime {info['ort_version']}")
     print(f"available EPs : {info['available']}")
     print(f"requested     : {info['requested']}  -> chain {info['chain']}")
-    if not info["gpu"]:
-        print("\n! No TensorRT/CUDA EP available: running on CPU.")
-        print("  Install a GPU build first:  pip uninstall -y onnxruntime && pip install onnxruntime-gpu")
-        print("  ...plus matching CUDA, cuDNN and TensorRT libraries, then re-run this script.\n")
+    if not info.get("gpu_chain"):
+        # No GPU EP in the chain at all: the wheel is the CPU build. (Before this
+        # check looked at *sessions*, which are empty until one is created, so a
+        # perfectly healthy GPU box was told it was "running on CPU".)
+        print("\n! No TensorRT/CUDA provider in the chain: this is a CPU build.")
+        print("  pip uninstall -y onnxruntime onnxruntime-gpu   # only one wheel may exist")
+        print('  pip install "onnxruntime-gpu[cuda,cudnn]"       # CUDA 13 runtime + cuDNN 9')
+        print("  ...or install CUDA/cuDNN by hand and put their bin dirs on PATH.\n")
+    elif not info["gpu"]:
+        print("\n  GPU EPs are in the chain; the table below shows what each session really got.")
+        print("  If it says CPUExecutionProvider, the CUDA/cuDNN libraries could not be loaded -")
+        print("  the reason is printed above by make_session().\n")
 
     print(f"\n{'model':<26}{'provider':<32}{'first':>9}{'mean ms':>10}{'p95 ms':>9}")
     print("-" * 86)
+    missing = 0
     for label, (fname, shape) in MODELS.items():
         path = os.path.join(args.models, fname)
         if not os.path.exists(path):
             print(f"{label:<26}missing: {path}")
+            missing += 1
             continue
         t0 = time.perf_counter()
         sess = make_session(path, args.threads)
@@ -82,6 +92,10 @@ def main() -> int:
         files = [f for f in os.listdir(cache) if f.endswith((".engine", ".plan"))]
         if files:
             print(f"\ncached engines in {os.path.abspath(cache)}: {len(files)}")
+    if missing:
+        print(f"\n! {missing} model(s) not found in {os.path.abspath(args.models)}")
+        print("  Fetch them first:  python scripts/fetch_models.py")
+        return 1
     print("\nSet ALPR_PROVIDER=tensorrt (or auto) and restart the service to use the GPU.")
     return 0
 
