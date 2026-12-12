@@ -354,6 +354,10 @@ python scripts/trt_build.py                                   # builds & caches 
 ALPR_PROVIDER=tensorrt ./run.sh                               # or: ALPR_PROVIDER=auto
 ```
 
+Leave `onnxruntime-gpu` unpinned: the wheel follows the interpreter (cp314 builds exist from 1.24.1 on, so
+Python 3.14 is fine here — unlike the OpenVINO EP below). What does *not* exist is a CUDA 11 build for
+Python 3.14; that combination needs 3.13.
+
 `auto` (the default) picks TensorRT if the EP is present, else CUDA, else OpenVINO, else CPU — a broken
 GPU/OpenVINO install can never take the service down, it just falls back and says so on stdout. TensorRT engines are compiled once per model+shape
 and cached in `ALPR_TRT_CACHE` (`data/trt-cache`), FP16 by default (`ALPR_TRT_FP16=0` for FP32).

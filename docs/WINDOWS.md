@@ -111,6 +111,7 @@ every start. A GPU box still prefers TensorRT/CUDA: `auto` tries TensorRT, CUDA,
 | `DLL load failed while importing onnxruntime_pybind11_state` | CUDA/cuDNN `bin` folders not on PATH | add them (step b), open a **new** shell |
 | provider list shows only CPU after `pip install onnxruntime-gpu` | both wheels installed / wrong one wins | `pip uninstall -y onnxruntime onnxruntime-gpu` then install only `onnxruntime-gpu` |
 | TensorRT silently falls back to CPU | `nvinfer_10*.dll` not found | set `TRT_ROOT` and add `%TRT_ROOT%\lib` to PATH |
+| `No matching distribution found for onnxruntime-gpu` | the version is older than the interpreter (or CUDA 11) | install unpinned: cp314 wheels exist from onnxruntime-gpu 1.24.1; CUDA 11 has no 3.14 build |
 | `No matching distribution found for onnxruntime-openvino` | Python **3.14+**, 32-bit, or no Intel wheel for the version | 3.14 has **no** OpenVINO wheel (Intel stops at cp313, newest EP 1.24.1) — use a Python 3.13 venv for the speed-up, or the CPU EP. macOS/ARM: CPU EP only |
 | `ALPR_PROVIDER=openvino` still logs `-> CPUExecutionProvider` | plain `onnxruntime` wheel installed, or both wheels present | `pip uninstall -y onnxruntime onnxruntime-openvino` then `pip install -r requirements-openvino.txt` |
 | OpenVINO slower than CPU | too many streams / threads for the box | unset `ALPR_OV_STREAMS`/`ALPR_OV_THREADS`, re-run `scripts/bench_providers.py` |
