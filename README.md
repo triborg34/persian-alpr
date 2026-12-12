@@ -150,6 +150,11 @@ cd persian-alpr
 ./run.sh dev          # vite :5173 + uvicorn :8088 --reload
 ```
 
+**Python version:** 3.10–3.13 is the stack this project was measured on; **3.14 also installs** —
+`requirements.txt` carries markers that swap in ONNX Runtime 1.24+, numpy 2.3+ and Pillow 11.3+ (the first
+releases with cp314 wheels). One caveat: the **OpenVINO speed-up needs 3.13 or older** (§6), because Intel
+stops at cp313. Nothing else cares about the version.
+
 Manual:
 
 ```bash
@@ -383,8 +388,9 @@ compatible wheel — there is no macOS or ARM build, and 1.20.0 stops at Python 
 
 | Your machine | Do this |
 | --- | --- |
-| Python **3.13** | `pip install "onnxruntime-openvino>=1.22"` (the requirements file resolves this by itself) |
-| Python **3.14+**, macOS (Intel or Apple Silicon), ARM/Raspberry Pi, 32-bit | no OpenVINO EP exists — stay on `requirements.txt` and the CPU EP |
+| Python **3.13** | works: `pip install -r requirements-openvino.txt` (resolves to the 1.24.x EP) |
+| Python **3.14+** | **no OpenVINO EP exists** — Intel's newest (1.24.1) stops at cp313. The app itself runs on 3.14 via `requirements.txt` (CPU EP); use a 3.13 venv for the 2x |
+| macOS (Intel or Apple Silicon), ARM/Raspberry Pi, 32-bit | no OpenVINO EP exists — stay on `requirements.txt` and the CPU EP |
 | Linux x86_64, Python 3.10-3.12, still no match | glibc < 2.28 (CentOS 7 / Ubuntu 18.04) — upgrade the distro or use the CPU EP |
 
 Check the three things pip looks at with

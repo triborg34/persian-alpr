@@ -84,6 +84,11 @@ def main() -> int:
     except Exception:
         build = "?"
     print(f"onnxruntime: {ort.__version__}  (build: {build})")
+    pyver = tuple(sys.version_info[:2])
+    print(f"wheels     : python {pyver[0]}.{pyver[1]} — "
+          + ("ONNX Runtime only, the OpenVINO EP has no cp314+ build"
+             if pyver >= (3, 14) else
+             "ONNX Runtime and the OpenVINO EP (cp310-cp313) both available"))
 
     hr("GPU")
     gpus = nvidia_smi()

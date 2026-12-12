@@ -45,8 +45,15 @@ if ($Provider) {
 if ($env:ALPR_PROVIDER -in @("openvino", "ov", "intel")) {
     & $py -c "import onnxruntime as o; raise SystemExit(0 if 'OpenVINOExecutionProvider' in o.get_available_providers() else 1)" 2>$null
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "    the OpenVINO EP is missing - install it with:" -ForegroundColor Yellow
-        Write-Host "      pip uninstall -y onnxruntime; pip install -r requirements-openvino.txt" -ForegroundColor Yellow
+        $pyver = & $py -c "import sys; print('%d.%d' % sys.version_info[:2])"
+        if ([version]$pyver -ge [version]"3.14") {
+            Write-Host "    ALPR_PROVIDER=openvino needs the OpenVINO EP, and Intel publishes no" -ForegroundColor Yellow
+            Write-Host "    wheel for Python $pyver (the EP stops at 3.13)." -ForegroundColor Yellow
+            Write-Host "    Run 3.13 for the ~2x speed-up, or drop -Provider and use the CPU EP." -ForegroundColor Yellow
+        } else {
+            Write-Host "    the OpenVINO EP is missing - install it with:" -ForegroundColor Yellow
+            Write-Host "      pip uninstall -y onnxruntime; pip install -r requirements-openvino.txt" -ForegroundColor Yellow
+        }
     }
 }
 

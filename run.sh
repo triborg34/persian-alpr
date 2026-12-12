@@ -18,8 +18,16 @@ EOF
 case "${ALPR_PROVIDER:-auto}" in
   openvino|ov|intel)
     if ! $PY -c "import onnxruntime as o; raise SystemExit(0 if 'OpenVINOExecutionProvider' in o.get_available_providers() else 1)" 2>/dev/null; then
-      echo "    ALPR_PROVIDER=$ALPR_PROVIDER but the OpenVINO EP is missing. Install it with:"
-      echo "      pip uninstall -y onnxruntime && pip install -r requirements-openvino.txt"
+      PYPYVER=$($PY -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo "?")
+      case "$PYPYVER" in
+        3.1[4-9]*|3.[2-9][0-9]*|4.*)
+          echo "    ALPR_PROVIDER=$ALPR_PROVIDER needs the OpenVINO EP, and Intel publishes no"
+          echo "    wheel for Python $PYPYVER (the EP stops at 3.13)."
+          echo "    Either run 3.13 for the ~2x speed-up, or drop ALPR_PROVIDER and use the CPU EP." ;;
+        *)
+          echo "    ALPR_PROVIDER=$ALPR_PROVIDER but the OpenVINO EP is missing. Install it with:"
+          echo "      pip uninstall -y onnxruntime && pip install -r requirements-openvino.txt" ;;
+      esac
       exit 1
     fi
     echo "==> OpenVINO EP ready (device: ${ALPR_OV_DEVICE:-CPU})"

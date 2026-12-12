@@ -19,4 +19,9 @@
 # needs nothing beyond `import onnxruntime`; both versions pass tests/smoke.py
 # and give the same ~2x speed-up. There is no macOS or ARM build at all — on an
 # Apple Silicon / ARM box use the plain CPU wheel (requirements.txt instead).
-onnxruntime-openvino>=1.20.0,<2
+#
+# Python 3.14 is NOT supported by the EP: the newest onnxruntime-openvino is
+# 1.24.1 and it stops at cp313. This file will not resolve there — no version of
+# it will. The app itself runs fine on 3.14 through requirements.txt (plain CPU
+# EP); for the OpenVINO speed-up run it on a 3.13 interpreter instead.
+onnxruntime-openvino>=1.20.0,<2 ; python_version < "3.14"
