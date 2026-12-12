@@ -378,12 +378,27 @@ python scripts/bench_providers.py            # cpu vs openvino, one process each
 ALPR_PROVIDER=openvino ./run.sh              # or leave it unset — `auto` uses the EP when present
 ```
 
+**If `pip install` says `No matching distribution found for onnxruntime-openvino`**, the box has no
+compatible wheel — there is no macOS or ARM build, and 1.20.0 stops at Python 3.12:
+
+| Your machine | Do this |
+| --- | --- |
+| Python **3.13** | `pip install "onnxruntime-openvino>=1.22"` (the requirements file resolves this by itself) |
+| Python **3.14+**, macOS (Intel or Apple Silicon), ARM/Raspberry Pi, 32-bit | no OpenVINO EP exists — stay on `requirements.txt` and the CPU EP |
+| Linux x86_64, Python 3.10-3.12, still no match | glibc < 2.28 (CentOS 7 / Ubuntu 18.04) — upgrade the distro or use the CPU EP |
+
+Check the three things pip looks at with
+`python -c "import sys,platform;print(sys.version.split()[0], platform.system(), platform.machine())"`.
+
 Measured on this repo's 10 reference frames (**4 vCPU, no GPU**):
 
 | provider | median | min | p95 | throughput | speed-up |
 | --- | --- | --- | --- | --- | --- |
 | CPU EP (`onnxruntime`) | 133–140 ms | 110 ms | 213–223 ms | ~7.2–7.5 fps | — |
 | OpenVINO EP, `ALPR_OV_DEVICE=CPU` | **64 ms** | 61 ms | 117 ms | **15.6 fps** | **2.1×** |
+
+(Run with OpenVINO EP 1.20.0; 1.23.0 measured the same on this host — 62 ms median, 16.0 fps — and both
+versions pass `tests/smoke.py`, so the requirements range is safe.)
 
 Plate reads are identical (same weights, same decode); `tests/smoke.py` passes on both. Two notes from
 the measurements: `ALPR_OV_THREADS` made no difference at 4 vCPU (leave it unset), and

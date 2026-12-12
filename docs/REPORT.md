@@ -170,7 +170,8 @@ EP compiles the existing ONNX graphs — no re-export, no PyTorch, no model conv
 | OpenVINO EP (`ALPR_OV_DEVICE=CPU`) | **64 ms** | 61 ms | 117 ms | **15.6 fps** |
 
 10 reference frames, 4 vCPU, one process per provider (`scripts/bench_providers.py`). Reads are identical
-and `tests/smoke.py` passes on both.
+and `tests/smoke.py` passes on both. EP 1.23.0 measured 62 ms / 16.0 fps on the same host, so
+`requirements-openvino.txt` ships a `>=1.20,<2` range (1.20.0 has no Python 3.13 wheel) instead of a pin.
 
 * **Bug found while wiring it up:** `make_session()` built `provider_options` by *filtering out* the empty
   CPU dict, so the list was shorter than `providers` and ORT raised on every TRT/CUDA box — the failure

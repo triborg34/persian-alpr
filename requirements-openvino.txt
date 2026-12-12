@@ -8,6 +8,15 @@
 #   pip install -r requirements-openvino.txt
 #   ALPR_PROVIDER=openvino ./run.sh          # or leave it unset: `auto` uses the EP
 #
-# versions track requirements.txt (onnxruntime==1.20.1 -> OpenVINO EP 1.20.0);
-# 1.23.0 (OpenVINO 2025.3) also works if you move both pins together.
-onnxruntime-openvino==1.20.0
+# Wheel availability (the reason this is a range and not a pin):
+#
+#   version   cp310  cp311  cp312  cp313   linux x86_64   win amd64   macOS/ARM
+#   1.20.0      ok     ok     ok     -          ok            ok          -
+#   1.22.0      ok     ok     ok     ok         ok            ok          -
+#   1.23.0      ok     ok     ok     ok         ok            ok          -
+#
+# So: Python 3.10-3.12 takes 1.20.0, Python 3.13 needs >= 1.22. The CLI itself
+# needs nothing beyond `import onnxruntime`; both versions pass tests/smoke.py
+# and give the same ~2x speed-up. There is no macOS or ARM build at all — on an
+# Apple Silicon / ARM box use the plain CPU wheel (requirements.txt instead).
+onnxruntime-openvino>=1.20.0,<2
