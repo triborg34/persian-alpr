@@ -123,27 +123,27 @@ def provider_chain() -> List[Tuple[str, dict]]:
 
     import platform
 
-    if want in ("auto", "tensorrt", "trt") and "TensorrtExecutionProvider" in avail:
-        fp16 = os.environ.get("ALPR_TRT_FP16", "1") not in ("0", "false", "False")
-        cache = _trt_cache_dir()
-        chain.append(
-            (
-                "TensorrtExecutionProvider",
-                {
-                    "trt_fp16_enable": fp16,
-                    "trt_engine_cache_enable": True,
-                    "trt_engine_cache_path": cache,
-                    "trt_timing_cache_enable": True,
-                    "trt_builder_optimization_level": int(os.environ.get("ALPR_TRT_OPT_LEVEL", "3")),
-                    "trt_max_workspace_size": int(
-                        float(os.environ.get("ALPR_TRT_WORKSPACE_GB", "2")) * (1 << 30)
-                    ),
-                    "trt_dump_ep_context_model": False,
-                    "device_id": 0,
-                    "trt_cuda_graph_enable": os.environ.get("ALPR_TRT_CUDA_GRAPH", "0") == "1",
-                },
-            )
-        )
+    # if want in ("auto", "tensorrt", "trt") and "TensorrtExecutionProvider" in avail:
+    #     fp16 = os.environ.get("ALPR_TRT_FP16", "1") not in ("0", "false", "False")
+    #     cache = _trt_cache_dir()
+    #     chain.append(
+    #         (
+    #             "TensorrtExecutionProvider",
+    #             {
+    #                 "trt_fp16_enable": fp16,
+    #                 "trt_engine_cache_enable": True,
+    #                 "trt_engine_cache_path": cache,
+    #                 "trt_timing_cache_enable": True,
+    #                 "trt_builder_optimization_level": int(os.environ.get("ALPR_TRT_OPT_LEVEL", "3")),
+    #                 "trt_max_workspace_size": int(
+    #                     float(os.environ.get("ALPR_TRT_WORKSPACE_GB", "2")) * (1 << 30)
+    #                 ),
+    #                 "trt_dump_ep_context_model": False,
+    #                 "device_id": 0,
+    #                 "trt_cuda_graph_enable": os.environ.get("ALPR_TRT_CUDA_GRAPH", "0") == "1",
+    #             },
+    #         )
+    #     )
 
     if want in ("auto", "cuda", "gpu") and "CUDAExecutionProvider" in avail:
         chain.append(

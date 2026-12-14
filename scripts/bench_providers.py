@@ -35,8 +35,8 @@ def candidates() -> list[str]:
         out.append("openvino")
     if "CUDAExecutionProvider" in avail:
         out.append("cuda")
-    if "TensorrtExecutionProvider" in avail:
-        out.append("tensorrt")
+    # if "TensorrtExecutionProvider" in avail:
+    #     out.append("tensorrt")
     return out
 
 
