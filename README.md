@@ -587,8 +587,8 @@ the panel is worse than no alarm at all.
 ## 8.8 Developer mode — `/dev`
 
 `http://<host>:8088/dev` is a console that works on the SQLite file **directly**: browse any table, add /
-edit / delete a row, run raw SQL, clear a table, `VACUUM`, download and restore a backup. It is separate
-from the user sign-in on purpose:
+edit / duplicate / delete a row, run raw SQL, clear a table, `VACUUM`, download and restore a backup. It
+is separate from the user sign-in on purpose:
 
 * it opens with its own password (one hard-coded value, `gun.gun0914` by default) — a normal admin login is
   not accepted there, and a dev token is not accepted anywhere else;
@@ -603,9 +603,14 @@ POST /api/dev/login {password}  -> {token, expires_in}
 GET  /api/dev/session | /info | /tables
 GET  /api/dev/table/{table}?limit&offset      POST /api/dev/table/{table}
 PATCH /api/dev/table/{table}/{rowid}          DELETE /api/dev/table/{table}/{rowid}
+POST /api/dev/table/{table}/{rowid}/duplicate  -> copy, new rowid
 POST /api/dev/sql {sql} | /clear {table} | /vacuum
 GET  /api/dev/backup?with_detections=1        POST /api/dev/restore?mode=merge|replace
 ```
+
+تکثیر (duplicate) copies a row without its integer primary key. When a UNIQUE column blocks the copy
+— a plate already on the watchlist, an existing settings key — the API answers 400 with the reason and
+the console opens the editor with those values, so the collision can be fixed before saving.
 
 Every route except `/login` needs the dev token in `X-Dev-Token`; table and column names are checked
 against `sqlite_master` before they reach a statement, so the only thing that can be injected is SQL you

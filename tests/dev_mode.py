@@ -155,6 +155,29 @@ def run(B: str) -> int:
     out.append(check("users table is protected from clear",
                      s.post(B + "/dev/clear", headers=H, json={"table": "users"}).status_code == 400))
 
+    # ------------------------------------------------------------- duplicate
+    # a table without a UNIQUE key copies as-is
+    cam = s.post(B + "/dev/table/cameras", headers=H,
+                 json={"name": "دوربین تکثیر", "url": "rtsp://x/1", "direction": "entry",
+                       "enabled": 1, "always_on": 1, "fps_limit": 4, "conf": 0,
+                       "created_at": db.now_iso()}).json()
+    dup = s.post(B + f"/dev/table/cameras/{cam['rowid']}/duplicate", headers=H)
+    out.append(check("duplicate a row", dup.status_code == 200 and dup.json().get("rowid"), dup.text[:160]))
+    cams = [r for r in s.get(B + "/dev/table/cameras", headers=H).json()["rows"]
+            if r.get("name") == "دوربین تکثیر"]
+    out.append(check("the copy sits next to the original", len(cams) == 2, str(len(cams))))
+    out.append(check("the copy got its own rowid",
+                     len(cams) == 2 and len({r["__rowid__"] for r in cams}) == 2))
+    s.delete(B + f"/dev/table/cameras/{dup.json()['rowid']}", headers=H)
+
+    # a UNIQUE column (plate + list_type here) makes the copy impossible: it must
+    # come back as a readable 400 so the console can open the editor instead
+    blocked = s.post(B + f"/dev/table/watchlist/{rid}/duplicate", headers=H)
+    out.append(check("a UNIQUE collision is reported, not raised",
+                     blocked.status_code == 400 and "تکثیر انجام نشد" in blocked.text, blocked.text[:160]))
+    out.append(check("duplicating a missing row is a 404",
+                     s.post(B + "/dev/table/watchlist/999999/duplicate", headers=H).status_code == 404))
+
     # ------------------------------------------------------- delete + tidy up
     out.append(check("delete a row", s.delete(B + f"/dev/table/watchlist/{rid}", headers=H).status_code == 200))
     left = s.get(B + "/dev/table/watchlist", headers=H).json()["rows"]

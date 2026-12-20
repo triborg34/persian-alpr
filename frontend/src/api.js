@@ -190,6 +190,8 @@ export const devApi = {
     devReq(`/table/${encodeURIComponent(table)}/${rid}`, { method: 'PATCH', body: JSON.stringify(values) }),
   remove: (table, rid) =>
     devReq(`/table/${encodeURIComponent(table)}/${rid}`, { method: 'DELETE' }),
+  duplicate: (table, rid) =>
+    devReq(`/table/${encodeURIComponent(table)}/${rid}/duplicate`, { method: 'POST' }),
   sql: (sql) => devReq('/sql', { method: 'POST', body: JSON.stringify({ sql }) }),
   clear: (table) => devReq('/clear', { method: 'POST', body: JSON.stringify({ table }) }),
   vacuum: () => devReq('/vacuum', { method: 'POST' }),

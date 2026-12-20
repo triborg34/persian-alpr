@@ -27,9 +27,9 @@ const jsonText = (v) => {
 }
 
 /** One row as editable JSON (the columns are whatever the table has). */
-function RowEditor({ row, columns, onCancel, onSave, onDelete, title }) {
+function RowEditor({ row, columns, onCancel, onSave, onDelete, title, initialError = '' }) {
   const [text, setText] = useState(row ? JSON.stringify(row, null, 2) : '{\n  \n}')
-  const [err, setErr] = useState('')
+  const [err, setErr] = useState(initialError)
   const [busy, setBusy] = useState(false)
 
   const save = async () => {
@@ -122,6 +122,22 @@ function TablesTab({ tables, onChanged }) {
     }
   }
 
+  /** Copy a row. When a UNIQUE column blocks the copy, hand the values to the
+   *  editor (with the reason at the top) instead of only reporting a failure. */
+  const duplicate = async (row) => {
+    setErr('')
+    setMsg('')
+    try {
+      const r = await devApi.duplicate(active, row.__rowid__)
+      after(`ردیف ${toFa(row.__rowid__)} تکثیر شد — شناسه جدید ${toFa(r.rowid)}`)
+    } catch (e) {
+      const values = { ...row }
+      delete values.__rowid__
+      for (const c of table?.columns || []) if (c.pk) delete values[c.name]
+      setEdit({ mode: 'new', row: values, error: e.message, from: row.__rowid__ })
+    }
+  }
+
   const columns = data?.columns || []
 
   return (
@@ -147,7 +163,7 @@ function TablesTab({ tables, onChanged }) {
 
       <div className="spread" style={{ margin: '10px 0' }}>
         <div className="row" style={{ gap: 8 }}>
-          <button className="btn primary sm" onClick={() => setEdit({ mode: 'new', row: tableDefaults(table) })}>
+          <button className="btn primary sm" onClick={() => setEdit({ mode: 'new', row: tableDefaults(table), error: '' })}>
             + افزودن ردیف
           </button>
           <button
@@ -177,12 +193,19 @@ function TablesTab({ tables, onChanged }) {
 
       {edit && (
         <RowEditor
-          title={edit.mode === 'new' ? `ردیف جدید در «${active}»` : `ویرایش ردیف ${edit.row.__rowid__} در «${active}»`}
-          row={edit.mode === 'new' ? tableDefaults(table) : edit.row}
+          title={
+            edit.mode === 'edit'
+              ? `ویرایش ردیف ${edit.row.__rowid__} در «${active}»`
+              : edit.from
+                ? `تکثیر ردیف ${edit.from} در «${active}» — قبل از ذخیره تغییر دهید`
+                : `ردیف جدید در «${active}»`
+          }
+          row={edit.row || tableDefaults(table)}
           columns={columns}
+          initialError={edit.error || ''}
           onCancel={() => setEdit(null)}
           onSave={async (values) => {
-            if (edit.mode === 'new') {
+            if (edit.mode === 'new' || !edit.row?.__rowid__) {
               const r = await devApi.insert(active, values)
               after(`ردیف با شناسه ${toFa(r.rowid)} درج شد`)
             } else {
@@ -217,6 +240,7 @@ function TablesTab({ tables, onChanged }) {
                 <td>
                   <div className="row" style={{ gap: 4 }}>
                     <button className="btn sm" onClick={() => setEdit({ mode: 'edit', row })}>ویرایش</button>
+                    <button className="btn sm" onClick={() => duplicate(row)}>تکثیر</button>
                     <button className="btn sm danger" onClick={() => remove(row)}>حذف</button>
                   </div>
                 </td>

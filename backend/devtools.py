@@ -248,6 +248,39 @@ def dev_delete(request: Request, name: str, rid: int) -> dict:
     return {"deleted": deleted, "rowid": rid}
 
 
+@router.post("/table/{name}/{rid}/duplicate")
+def dev_duplicate(request: Request, name: str, rid: int) -> dict:
+    """Copy one row. The integer primary key is left out so SQLite assigns a new one.
+
+    A UNIQUE column (a plate on the watchlist, a settings key) makes the copy
+    impossible; that comes back as a 400 carrying the row, so the console can
+    open the editor with the values and let the operator change the collision.
+    """
+    require_dev(request)
+    table = _ident(name)
+    cols = _columns(name)
+    row = db.one(f"SELECT rowid AS __rowid__, * FROM {table} WHERE rowid=?", (rid,))
+    if not row:
+        raise HTTPException(404, "ردیف پیدا نشد")
+
+    skip = {c["name"] for c in cols if c["pk"]}  # rowid/autoincrement is re-created
+    data = {k: v for k, v in row.items() if k not in skip and k != "__rowid__"}
+    if not data:
+        raise HTTPException(400, "این ردیف فقط کلید اصلی دارد و قابل تکثیر نیست")
+
+    names = ", ".join('"' + k.replace('"', '""') + '"' for k in data)
+    marks = ", ".join("?" * len(data))
+    try:
+        new_id = db.execute(f"INSERT INTO {table} ({names}) VALUES ({marks})", list(data.values()))
+    except sqlite3.Error as exc:
+        raise HTTPException(
+            400,
+            f"تکثیر انجام نشد: {exc} — یک ستون یکتا (مثل پلاک یا کلید) تکراری می‌شود؛ "
+            "همان مقدار را دستی تغییر دهید.",
+        )
+    return {"duplicated": True, "from": rid, "rowid": new_id, "values": data}
+
+
 @router.post("/sql")
 def dev_sql(request: Request, sql: str = Body(..., embed=True), limit: int = Query(default=500, ge=1, le=5000)) -> dict:
     """Run one statement. SELECT/PRAGMA return rows, anything else a row count."""
