@@ -5,6 +5,11 @@ opencv-python-headless==4.10.0.84
 huggingface_hub==0.26.5
 psutil==7.2.2
 
+# NRC network relay (boom barrier) client — https://github.com/Rebox98/nrcpy
+# backend/nrc_device.py falls back to a protocol-compatible copy if this is
+# missing, so the gate keeps working on an install without it.
+nrcpy>=1.2.3
+
 # Python 3.10-3.13 uses the pins this project was measured with. From 3.14 these
 # three have no wheel at the pinned version — the first cp314 builds are ORT
 # 1.24.1, numpy 2.3.2 and pillow 11.3.0 — so the markers below let the *same*

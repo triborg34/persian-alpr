@@ -22,11 +22,26 @@ const ORDER = [
   'dedupe_s',
   'save_frames',
   'frame_width',
+  'gate_enabled',
+  'relay_ip',
+  'relay_port',
+  'relay_user',
+  'relay_pass',
+  'relay_number',
+  'relay_pulse_ms',
+  'gate_cooldown_s',
+  'notify_whitelist',
+  'notify_blacklist',
+  'alarm_enabled',
+  'alarm_local',
+  'alarm_file',
 ]
 
 const GROUPS = {
   detection: { title: 'تشخیص و خواندن', icon: '◎', hint: 'حساسیت موتور تشخیص پلاک و خواندن حروف' },
   storage: { title: 'ثبت و ذخیره‌سازی', icon: '▤', hint: 'رفتار سیستم هنگام ثبت یک تردد' },
+  gate: { title: 'گیت و رله شبکه', icon: '⇥', hint: 'باز شدن راه‌بند برای پلاک‌های لیست سفید' },
+  alerts: { title: 'اعلان و آژیر', icon: '🔔', hint: 'زنگ اعلان سامانه و آژیر پلاک‌های لیست سیاه' },
 }
 
 function Field({ name, spec, value, defaults, onChange, zones, ocrModels, detModels }) {
@@ -93,6 +108,33 @@ function Field({ name, spec, value, defaults, onChange, zones, ocrModels, detMod
               <option key={o} value={o}>{labels[o] || o}</option>
             ))}
           </select>
+        </div>
+      </div>
+    )
+  }
+
+  if (spec.type === 'str') {
+    const changed = String(value ?? '') !== String(defaults[name] ?? '')
+    return (
+      <div className="set-row">
+        <div className="set-info">
+          <div className="set-label">
+            {spec.label}
+            {changed && <span className="set-dot" title="با پیش‌فرض متفاوت است" />}
+          </div>
+          <div className="set-help">{spec.help}</div>
+        </div>
+        <div className="set-control">
+          <input
+            className="input"
+            style={{ flex: 1, direction: 'ltr', textAlign: 'left' }}
+            type={spec.secret ? 'password' : 'text'}
+            value={value ?? ''}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={spec.secret ? '••••••' : ''}
+            onChange={(e) => onChange(name, e.target.value)}
+          />
         </div>
       </div>
     )
@@ -181,6 +223,134 @@ function Field({ name, spec, value, defaults, onChange, zones, ocrModels, detMod
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+function GateTools() {
+  const [st, setSt] = useState(null)
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const load = () =>
+    api
+      .gateStatus()
+      .then(setSt)
+      .catch(() => setSt(null))
+
+  useEffect(() => {
+    load()
+    const t = setInterval(load, 10000)
+    return () => clearInterval(t)
+  }, [])
+
+  const test = async (manual = false) => {
+    setBusy(true)
+    setErr('')
+    setMsg('')
+    try {
+      if (manual) {
+        await api.openGate()
+        setMsg('فرمان باز کردن گیت در صف اجرا قرار گرفت')
+      } else {
+        const r = await api.testGate()
+        if (r.ok) setMsg(`رله جواب داد — پالس ${toFa(r.pulse_ms)} میلی‌ثانیه در ${toFa(r.ms)} میلی‌ثانیه`)
+        else setErr(r.error || 'رله جواب نداد')
+      }
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setBusy(false)
+      load()
+    }
+  }
+
+  const state = !st ? '—' : !st.enabled ? 'غیرفعال' : st.state === 'error' ? 'خطا' : st.state === 'ok' ? 'آماده' : 'آماده'
+  return (
+    <div className="tools-row">
+      <div className="tools-info">
+        <div className="set-label">وضعیت رله</div>
+        <div className="set-help">
+          {st ? (
+            <>
+              <span className={'tag ' + (st.enabled ? (st.state === 'error' ? 'red' : 'green') : '')}>{state}</span>{' '}
+              <span className="tag">کتابخانه: {st.client}</span>{' '}
+              <span className="tag">باز شد: {toFa(st.opens)}</span>{' '}
+              <span className="tag">ناموفق: {toFa(st.fails)}</span>
+              {st.relay?.ip ? <span className="muted"> · {st.relay.ip}:{toFa(st.relay.port)} رله {toFa(st.relay.relay_number)}</span> : null}
+              {st.last_open ? <span className="muted"> · آخرین: {fmtTimeFromUnix(st.last_open)}</span> : null}
+              {st.last_error && <div className="err" style={{ marginTop: 6 }}>{st.last_error}</div>}
+            </>
+          ) : (
+            <span className="muted">در حال خواندن وضعیت…</span>
+          )}
+        </div>
+      </div>
+      <div className="row" style={{ gap: 6 }}>
+        <button className="btn" onClick={() => test(false)} disabled={busy}>تست رله</button>
+        <button className="btn" onClick={() => test(true)} disabled={busy || !st?.enabled}>باز کردن دستی گیت</button>
+      </div>
+      {(msg || err) && (
+        <div className="tools-full">
+          {err ? <div className="err">{err}</div> : <div className="pill" style={{ color: 'var(--green)' }}>{msg}</div>}
+          <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
+            تست با تنظیمات ذخیره‌شده انجام می‌شود؛ اگر تغییری دادید اول ذخیره کنید.
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function fmtTimeFromUnix(ts) {
+  try {
+    return new Date(ts * 1000).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  } catch {
+    return '—'
+  }
+}
+
+function AlertTools() {
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const fire = async (kind) => {
+    setBusy(true)
+    setErr('')
+    setMsg('')
+    try {
+      const r = await api.testNotification(kind)
+      setMsg(
+        kind === 'blacklist'
+          ? `اعلان سیاه و آژیر فرستاده شد${r.alarm_file ? '' : ' — فایل آژیر پیدا نشد!'}`
+          : 'اعلان سفید فرستاده شد',
+      )
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="tools-row">
+      <div className="tools-info">
+        <div className="set-label">آزمایش اعلان</div>
+        <div className="set-help">
+          یک اعلان نمونه در زنگ بالای صفحه ظاهر می‌شود تا صدا و رنگ هشدار را ببینید. هیچ ردی در تاریخچه ثبت نمی‌شود.
+        </div>
+      </div>
+      <div className="row" style={{ gap: 6 }}>
+        <button className="btn" onClick={() => fire('blacklist')} disabled={busy}>اعلان لیست سیاه + آژیر</button>
+        <button className="btn" onClick={() => fire('whitelist')} disabled={busy}>اعلان لیست سفید</button>
+      </div>
+      {(msg || err) && (
+        <div className="tools-full">
+          {err ? <div className="err">{err}</div> : <div className="pill" style={{ color: 'var(--green)' }}>{msg}</div>}
+        </div>
+      )}
     </div>
   )
 }
@@ -294,6 +464,8 @@ export default function Settings() {
           {ORDER.filter((k) => spec[k]?.group === g).map((k) => (
             <Field key={k} name={k} spec={spec[k]} value={draft[k]} defaults={defaults} onChange={set} zones={data.zones} ocrModels={data.ocr_models} detModels={data.det_models} />
           ))}
+          {g === 'gate' && <GateTools />}
+          {g === 'alerts' && <AlertTools />}
         </div>
       ))}
 

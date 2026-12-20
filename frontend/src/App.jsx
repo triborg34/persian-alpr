@@ -12,6 +12,7 @@ import Settings from './pages/Settings.jsx'
 import Gallery from './pages/Gallery.jsx'
 import Login from './pages/Login.jsx'
 import Users from './pages/Users.jsx'
+import Notifications from './components/Notifications.jsx'
 
 const NAV = [
   { to: '/', label: 'داشبورد', icon: '▤' },
@@ -90,6 +91,16 @@ export default function App() {
     const connect = () => {
       ws = new WebSocket(wsUrl())
       ws.onopen = () => setLive(true)
+      // one socket for the whole shell, re-broadcast as a DOM event so any
+      // component (the alert bell, future panels) can listen without opening
+      // its own connection.
+      ws.onmessage = (ev) => {
+        try {
+          window.dispatchEvent(new CustomEvent('alpr:ws', { detail: JSON.parse(ev.data) }))
+        } catch {
+          /* not JSON, ignore */
+        }
+      }
       ws.onclose = () => {
         setLive(false)
         retry = setTimeout(connect, 3000)
@@ -165,6 +176,7 @@ export default function App() {
             <div className="page-sub">{sub}</div>
           </div>
           <div className="row" style={{ gap: 8 }}>
+            <Notifications />
             <span className="pill">
               <span className={'dot ' + (live ? 'on' : 'off')} />
               {live ? 'رویدادهای زنده' : 'بی‌اتصال'}

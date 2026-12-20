@@ -472,6 +472,8 @@ applied to every running camera immediately (no restart) and survive restarts.
 | `dedupe_s` | 45 | don't log the same plate from the same camera twice within N seconds |
 | `save_frames` | on | store the full annotated frame for the detail page |
 | `frame_width` | 1280 | stored frame width (disk usage) |
+| `gate_*` | off | relay barrier for whitelisted plates — see §8.7 |
+| `notify_*`, `alarm_*` | on | white/black list alerts and the alarm — see §8.7 |
 
 ```
 GET  /api/settings          -> values + defaults + spec (min/max/label/help)
@@ -522,10 +524,68 @@ plate detail page (`علی رضایی — سواری`), and the live feed events
 working. `GET /api/detections` and `/api/frames` attach a `person` object per row (only for listed plates),
 and camera workers put the same object on the WebSocket event.
 
+## 8.7 Gate control and white/black list alerts — گیت و اعلان
+
+A whitelisted plate can open a boom barrier, and every white/black list hit can ring a bell (and, for the
+blacklist, an alarm). Both are off/on per setting, so the recognition engine keeps working with no gate
+hardware attached.
+
+```
+camera worker ──▶ detection stored ──▶ notify.on_detection()
+                                          ├─▶ relay.open_gate()  (whitelist only, own worker thread)
+                                          ├─▶ notifications table + {"type":"notify"} on /api/ws
+                                          └─▶ alarm.mp3 (browser now, server speaker optionally)
+```
+
+**The relay.** `backend/nrc_device.py` talks to an NRC network relay using the `nrcpy` client
+(<https://github.com/Rebox98/nrcpy>): login, then a `%RCT<relay>:<ms>` pulse that closes the relay for
+`relay_pulse_ms`. `nrcpy` has no dependencies, so a protocol-compatible copy ships in the same file and is
+used when the package is not installed — `GET /api/gate/status` reports which one is in use (`client`).
+The socket gets a timeout, and every pulse runs on one worker thread (`backend/relay.py`): a controller
+that is switched off can never stall a camera thread, and two cars arriving together cannot interleave
+logins on a socket that serves one session at a time.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `gate_enabled` | off | open the gate for whitelisted plates |
+| `relay_ip` / `relay_port` | `192.168.1.200` / `23` | controller address (telnet port) |
+| `relay_user` / `relay_pass` | `admin` / *(empty)* | controller login |
+| `relay_number` | 1 | which relay the barrier is wired to |
+| `relay_pulse_ms` | 300 | how long the relay stays closed |
+| `gate_cooldown_s` | 10 | no second pulse for the same plate inside this window |
+| `notify_whitelist` / `notify_blacklist` | on | show the hit in the bell |
+| `alarm_enabled` | on | ring the alarm for blacklisted plates |
+| `alarm_local` | off | also play it on the **server's** speakers |
+| `alarm_file` | `assets/alarm.mp3` | the sound that is played |
+
+```
+GET  /api/gate/status    -> relay config + opens/fails/last error (admin)
+POST /api/gate/test      -> pulse the relay now, report what the controller said (admin)
+POST /api/gate/open      -> manual open from the UI (admin)
+GET  /api/notifications  -> the alert feed + unread counter (any signed-in user)
+POST /api/notifications/seen | /clear
+POST /api/notify/test    -> fake white/black alert: shows the toast, rings the alarm
+GET  /api/alarm.mp3      -> the sound itself (the session rides in ?auth=)
+```
+
+Failures are never silent: a pulse that cannot reach the controller logs the reason, appears as a red
+«گیت باز نشد» toast in every open dashboard, and is shown on the settings page (`تست رله`, last error).
+
+**In the UI** the bell in the header counts unread alerts and opens the feed (plate, person, camera, time,
+`گیت باز شد` / `آژیر` tags, click through to the detection). Alerts also arrive as toasts — green for the
+whitelist, red for the blacklist — and the blacklist plays `alarm.mp3` (six seconds, muting per browser via
+«خاموش کردن صدا»). Browsers block audio until the first click, so the panel offers «برای پخش آژیر کلیک
+کنید» when that happens. Alerts are stored in SQLite (`notifications`, newest 2000 kept) and are handled by
+any signed-in user, including operators.
+
+> An alarm with the blacklist bell switched off still records the alert: an alarm that leaves no trace in
+the panel is worse than no alarm at all.
+
 ## 9. Tests
 
 ```bash
-python tests/smoke.py     # parser + province/usage tables + engine accuracy/latency on real samples
+python tests/smoke.py        # parser + province/usage tables + engine accuracy/latency on real samples
+python tests/gate_notify.py  # gate + alerts against a fake NRC controller on a local socket
 ```
 
 The suite also covers the switchers and the reference data: model catalog + detector catalog, the
@@ -544,13 +604,15 @@ alpr-persian/
 ├── engine/          detection, enhancement, readers (CRNN + character detector), plate format,
 │                    province_data (plate_data.json), free zones, pipeline,
 │                    ort_providers (TensorRT/CUDA/CPU), safe_io (ASCII snapshots)
-├── backend/         FastAPI app, SQLite layer, camera workers, grabber, event bus
-├── frontend/        React + Vite dashboard (RTL Persian)
+├── backend/         FastAPI app, SQLite layer, camera workers, grabber, event bus,
+│                    relay (gate worker), nrc_device (NRC relay client), notify (alerts + alarm)
+├── frontend/        React + Vite dashboard (RTL Persian), alert bell in components/Notifications.jsx
 ├── models/          ONNX weights (downloaded) + chars_v26.labels.json + plate_data.json
 ├── data/            alpr.db, snapshots/, demo_gate.mp4
+├── assets/          alarm.mp3 (served at /api/alarm.mp3)
 ├── samples/         reference frames
 ├── scripts/         fetch_models.py, fetch_hezar.py, trt_build.py
-├── tests/smoke.py
+├── tests/           smoke.py, gate_notify.py
 ├── cli.py           batch image/video/stream CLI
 ├── Dockerfile, docker-compose.yml, docker-compose.gpu.yml, run.sh, requirements.txt
 ```

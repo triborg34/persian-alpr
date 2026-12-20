@@ -124,6 +124,15 @@ export const api = {
   system: () => req('/system'),
   frames: (limit = 24, cameraId) =>
     req(`/frames?limit=${limit}` + (cameraId ? `&camera_id=${cameraId}` : '')),
+  notifications: (limit = 50, unseenOnly = false) =>
+    req(`/notifications?limit=${limit}${unseenOnly ? '&unseen_only=1' : ''}`),
+  seenNotifications: (ids) =>
+    req('/notifications/seen', { method: 'POST', body: JSON.stringify({ ids: ids || null }) }),
+  clearNotifications: () => req('/notifications/clear', { method: 'POST' }),
+  testNotification: (kind = 'blacklist') => req(`/notify/test?kind=${kind}`, { method: 'POST' }),
+  gateStatus: () => req('/gate/status'),
+  testGate: () => req('/gate/test', { method: 'POST' }),
+  openGate: () => req('/gate/open', { method: 'POST' }),
   models: () => req('/models'),
   settings: () => req('/settings'),
   saveSettings: (body) => req('/settings', { method: 'PUT', body: JSON.stringify(body) }),

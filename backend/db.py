@@ -67,6 +67,25 @@ CREATE TABLE IF NOT EXISTS watchlist (
     UNIQUE(plate, list_type)
 );
 
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    list_type TEXT NOT NULL,          -- whitelist | blacklist
+    plate TEXT NOT NULL,
+    plate_display TEXT,
+    camera_id INTEGER,
+    camera_name TEXT,
+    person TEXT,                      -- who the plate belongs to, when listed
+    vehicle TEXT,
+    detection_id INTEGER,             -- row in detections, when it has one
+    snapshot TEXT,
+    frame_snapshot TEXT,
+    gate INTEGER NOT NULL DEFAULT 0,  -- was the gate asked to open
+    alarm INTEGER NOT NULL DEFAULT 0, -- should the client ring the alarm
+    seen INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_noti_ts ON notifications(ts);
+
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
@@ -283,6 +302,52 @@ def delete_watch(wid: int) -> None:
 def match_watch(plate: str) -> Optional[str]:
     r = one("SELECT list_type FROM watchlist WHERE plate=?", (plate,))
     return r["list_type"] if r else None
+
+
+# ------------------------------------------------------------- notifications
+def add_notification(n: Dict[str, Any]) -> int:
+    """Store one white/black list alert (the bell in the header reads these)."""
+    fields = [
+        "ts", "list_type", "plate", "plate_display", "camera_id", "camera_name",
+        "person", "vehicle", "detection_id", "snapshot", "frame_snapshot","gate", "alarm", "seen",
+    ]
+    vals = [n.get(f) for f in fields]
+    nid = execute(
+        f"INSERT INTO notifications({','.join(fields)}) VALUES({','.join('?' * len(fields))})", vals
+    )
+    # Keep the table bounded: the history page holds the real archive, this is
+    # only the alert feed, so the oldest rows beyond 2000 are dropped.
+    try:
+        execute(
+            "DELETE FROM notifications WHERE id <= (SELECT MAX(id) FROM notifications) - 2000"
+        )
+    except Exception:
+        pass
+    return nid
+
+
+def list_notifications(limit: int = 50, unseen_only: bool = False) -> List[Dict[str, Any]]:
+    sql = "SELECT * FROM notifications"
+    if unseen_only:
+        sql += " WHERE seen=0"
+    sql += " ORDER BY id DESC LIMIT ?"
+    return rows(sql, (max(1, min(limit, 500)),))
+
+
+def unseen_notifications() -> int:
+    r = one("SELECT COUNT(*) c FROM notifications WHERE seen=0")
+    return int((r or {}).get("c") or 0)
+
+
+def mark_notifications_seen(ids: Optional[List[int]] = None) -> int:
+    if ids:
+        marks = ",".join("?" * len(ids))
+        return execute(f"UPDATE notifications SET seen=1 WHERE id IN ({marks})", ids)
+    return execute("UPDATE notifications SET seen=1 WHERE seen=0")
+
+
+def clear_notifications() -> int:
+    return execute("DELETE FROM notifications")
 
 
 # ---------------------------------------------------------------- detections

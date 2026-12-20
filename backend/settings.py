@@ -128,6 +128,74 @@ SPEC: Dict[str, Dict[str, Any]] = {
         "label": "عرض ذخیره قاب کامل", "group": "storage",
         "help": "کوچک‌تر = فضای کمتر روی دیسک.",
     },
+    # ------------------------------------------------------------------ gate
+    "gate_enabled": {
+        "default": 0, "min": 0, "max": 1, "type": "bool",
+        "label": "باز کردن گیت برای پلاک‌های لیست سفید", "group": "gate",
+        "help": "با هر تردد یک پلاک سفید، رله شبکه یک پالس می‌زند و راه‌بند باز می‌شود.",
+    },
+    "relay_ip": {
+        "default": "192.168.1.200", "type": "str", "maxlen": 64,
+        "label": "آدرس IP رله", "group": "gate",
+        "help": "آدرس کنترلر NRC در شبکه محلی (مثلاً 192.168.1.200).",
+    },
+    "relay_port": {
+        "default": 23, "min": 1, "max": 65535, "type": "int",
+        "label": "پورت رله", "group": "gate",
+        "help": "پورت Telnet کنترلر؛ پیش‌فرض NRC عدد ۲۳ است.",
+    },
+    "relay_user": {
+        "default": "admin", "type": "str", "maxlen": 64,
+        "label": "نام کاربری رله", "group": "gate",
+        "help": "کاربر کنترلر برای ورود به رله.",
+    },
+    "relay_pass": {
+        "default": "", "type": "str", "maxlen": 128, "secret": 1,
+        "label": "رمز رله", "group": "gate",
+        "help": "رمز ورود کنترلر؛ در فایل پشتیبان هم ذخیره می‌شود.",
+    },
+    "relay_number": {
+        "default": 1, "min": 1, "max": 8, "type": "int",
+        "label": "شماره رله", "group": "gate",
+        "help": "کدام رله کنترلر به راه‌بند وصل است.",
+    },
+    "relay_pulse_ms": {
+        "default": 300, "min": 50, "max": 5000, "type": "int",
+        "label": "مدت پالس (میلی‌ثانیه)", "group": "gate",
+        "help": "مدت بسته ماندن رله؛ باید برای باز شدن کامل راه‌بند کافی باشد.",
+    },
+    "gate_cooldown_s": {
+        "default": 10, "min": 0, "max": 600, "type": "int",
+        "label": "فاصله بین دو باز شدن برای یک پلاک (ثانیه)", "group": "gate",
+        "help": "از باز شدن پشت‌سرهم گیت برای همان خودرو در چند دوربین یا چند فریم جلوگیری می‌کند.",
+    },
+    # ---------------------------------------------------------------- alerts
+    "notify_whitelist": {
+        "default": 1, "min": 0, "max": 1, "type": "bool",
+        "label": "اعلان برای پلاک‌های لیست سفید", "group": "alerts",
+        "help": "هر تردد پلاک سفید در زنگ اعلان سامانه نمایش داده می‌شود.",
+    },
+    "notify_blacklist": {
+        "default": 1, "min": 0, "max": 1, "type": "bool",
+        "label": "اعلان برای پلاک‌های لیست سیاه", "group": "alerts",
+        "help": "هر تردد پلاک سیاه با هشدار قرمز در زنگ اعلان ثبت می‌شود.",
+    },
+    "alarm_enabled": {
+        "default": 1, "min": 0, "max": 1, "type": "bool",
+        "label": "آژیر برای پلاک لیست سیاه", "group": "alerts",
+        "help": "با دیده شدن پلاک سیاه، آژیر در مرورگر سامانه پخش می‌شود. اگر اعلان لیست سیاه "
+                "را هم خاموش کرده باشید، باز هم برای اینکه آژیر بی‌رد بماند، هشدار در زنگ اعلان ثبت می‌شود.",
+    },
+    "alarm_local": {
+        "default": 0, "min": 0, "max": 1, "type": "bool",
+        "label": "پخش آژیر روی بلندگوی همین سرور", "group": "alerts",
+        "help": "وقتی کسی صفحه سامانه را باز نکرده هم آژیر از بلندگوی کامپیوتر سرور شنیده می‌شود.",
+    },
+    "alarm_file": {
+        "default": "assets/alarm.mp3", "type": "str", "maxlen": 260,
+        "label": "فایل آژیر", "group": "alerts",
+        "help": "مسیر فایل صوتی؛ مسیر نسبی به پوشه پروژه حساب می‌شود. همین فایل از آدرس /api/alarm.mp3 برای مرورگر هم سرو می‌شود.",
+    },
 }
 
 
@@ -156,11 +224,13 @@ class SettingsStore:
                     val = 1 if str(val).lower() in ("1", "true", "yes", "on") else 0
                 elif spec["type"] == "int":
                     val = int(float(val))
+                elif spec["type"] == "str":
+                    val = str(val).strip()[: int(spec.get("maxlen", 200))]
                 else:
                     val = float(val)
             except (TypeError, ValueError):
                 val = spec["default"]
-            if spec["type"] != "enum":
+            if spec["type"] in ("int", "float"):
                 val = max(spec["min"], min(spec["max"], val))
             out[key] = val
         return out

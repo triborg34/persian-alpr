@@ -405,8 +405,17 @@ def test_settings() -> None:
     from backend.settings import SPEC, SettingsStore
 
     s = SettingsStore()
-    numeric = {k: v for k, v in s.defaults().items() if SPEC[k]["type"] != "enum"}
+    # only numbers are bounded: text settings (relay address, alarm path) have a
+    # length cap instead, and bools are 0/1
+    numeric = {k: v for k, v in s.defaults().items() if SPEC[k]["type"] in ("int", "float")}
     check("defaults are in range", all(SPEC[k]["min"] <= v <= SPEC[k]["max"] for k, v in numeric.items()))
+    bool_keys = [k for k in SPEC if SPEC[k]["type"] == "bool"]
+    check("bool defaults are 0 or 1", all(s.defaults()[k] in (0, 1) for k in bool_keys), str(bool_keys))
+    text_keys = [k for k in SPEC if SPEC[k]["type"] == "str"]
+    check("text defaults are strings", all(isinstance(s.defaults()[k], str) for k in text_keys), str(text_keys))
+    check("text is trimmed", s.coerce({"relay_ip": " 10.0.0.5 "})["relay_ip"] == "10.0.0.5")
+    check("long text is capped",
+          len(s.coerce({"relay_user": "x" * 500})["relay_user"]) <= SPEC["relay_user"]["maxlen"])
     enum_keys = [k for k in SPEC if SPEC[k]["type"] == "enum"]
     check("enum default is a valid option",
           all(s.defaults()[k] in SPEC[k]["options"] for k in enum_keys), str(enum_keys))

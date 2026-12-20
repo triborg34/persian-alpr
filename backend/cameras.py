@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import threading
 import time
@@ -262,6 +263,16 @@ class CameraWorker(threading.Thread):
         except Exception:
             payload["id"] = None
         bus.publish({"type": "detection", "data": payload})
+
+        # Listed plates: the gate for a whitelist hit, the bell for white and
+        # black, the alarm for black. Never raises — the plate is already stored.
+        if match in ("whitelist", "blacklist"):
+            try:
+                from backend import notify
+
+                notify.on_detection(payload)
+            except Exception as exc:  # noqa: BLE001 - a broken alert must not stop the camera
+                logging.warning("alert for %s failed: %s", det.plate, exc)
 
     # ------------------------------------------------------------------ state
     def snapshot_state(self) -> Dict[str, Any]:

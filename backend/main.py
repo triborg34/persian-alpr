@@ -31,6 +31,7 @@ from pydantic import BaseModel
 
 from backend import auth, db
 from backend.cameras import CameraManager, bus
+from backend.relay import gate
 from backend.settings import store as settings_store
 from engine import ALPREngine, imwrite_safe, parse_plate, resolve_snapshot, safe_filename
 from engine.plate_format import decode_full
@@ -149,7 +150,9 @@ PUBLIC_PATHS = {
 # An operator is a viewer: داشبورد، پایش زنده، گالری و تاریخچه. Everything that
 # changes how the site is configured — users, settings, lists, the image test,
 # backups, starting/stopping cameras — belongs to the admin.
-ADMIN_ONLY = ("/api/users", "/api/settings", "/api/watchlist", "/api/recognize", "/api/backup")
+ADMIN_ONLY = (
+    "/api/users", "/api/settings", "/api/watchlist", "/api/recognize", "/api/backup", "/api/gate",
+)
 ADMIN_ONLY_WRITES = ("/api/cameras",)
 
 
@@ -440,6 +443,21 @@ class SettingsPatch(BaseModel):
     dedupe_s: int | None = None
     save_frames: bool | int | None = None
     frame_width: int | None = None
+    # gate (NRC relay) — see backend/relay.py
+    gate_enabled: bool | int | None = None
+    relay_ip: str | None = None
+    relay_port: int | None = None
+    relay_user: str | None = None
+    relay_pass: str | None = None
+    relay_number: int | None = None
+    relay_pulse_ms: int | None = None
+    gate_cooldown_s: int | None = None
+    # white/black list alerts — see backend/notify.py
+    notify_whitelist: bool | int | None = None
+    notify_blacklist: bool | int | None = None
+    alarm_enabled: bool | int | None = None
+    alarm_local: bool | int | None = None
+    alarm_file: str | None = None
 
 
 @app.get("/api/models")
@@ -1024,6 +1042,15 @@ def system() -> dict:
     payload["cameras"] = [
         w.snapshot_state() for w in (manager.workers.values() if manager else [])
     ]
+    # the gate is hardware: its state belongs on the system panel, not the
+    # dashboard, and it is never exposed on the unauthenticated /api/health
+    from backend import notify as notify_mod
+
+    payload["gate"] = gate.status()
+    payload["alerts"] = {
+        "unseen": db.unseen_notifications(),
+        "alarm_file": notify_mod.alarm_path(),
+    }
     return payload
 
 
@@ -1087,6 +1114,76 @@ def post_watch(w: WatchIn) -> dict:
 def del_watch(wid: int) -> dict:
     db.delete_watch(wid)
     return {"deleted": wid}
+
+
+# ------------------------------------------------------------------ gate (NRC)
+@app.get("/api/gate/status")
+def gate_status() -> dict:
+    """Relay configuration as the server sees it, plus what the last pulses did."""
+    return gate.status()
+
+
+@app.post("/api/gate/test")
+def gate_test() -> dict:
+    """Pulse the relay once, right now, and report whether the controller answered."""
+    return gate.test()
+
+
+@app.post("/api/gate/open")
+def gate_open() -> dict:
+    """Manual open from the UI (operator at the gate has no plate to read)."""
+    queued = gate.open_gate("", "manual", reason="manual")
+    if not queued:
+        raise HTTPException(400, "گیت غیرفعال است یا آدرس رله تنظیم نشده")
+    return {"queued": True}
+
+
+# ------------------------------------------------------------- notifications
+@app.get("/api/notifications")
+def get_notifications(limit: int = 50, unseen_only: int = 0) -> dict:
+    """The alert feed (white and black list hits) and the unread counter."""
+    return {
+        "unseen": db.unseen_notifications(),
+        "items": db.list_notifications(limit, bool(unseen_only)),
+    }
+
+
+class SeenIn(BaseModel):
+    ids: list[int] | None = None
+
+
+@app.post("/api/notifications/seen")
+def post_notifications_seen(body: SeenIn | None = None) -> dict:
+    marked = db.mark_notifications_seen((body.ids if body else None) or None)
+    return {"marked": marked, "unseen": db.unseen_notifications()}
+
+
+@app.post("/api/notifications/clear")
+def post_notifications_clear() -> dict:
+    return {"deleted": db.clear_notifications()}
+
+
+@app.post("/api/notify/test")
+def notify_test(kind: str = "blacklist") -> dict:
+    """Fire a fake alert so the operator can hear the alarm and see the toast."""
+    from backend import notify as notify_mod
+
+    return notify_mod.test_event(kind)
+
+
+@app.get("/api/alarm.mp3")
+def alarm_mp3() -> Response:
+    """The alarm sound, for the browser's <audio> (the session rides in ?auth=)."""
+    from backend import notify as notify_mod
+
+    path = notify_mod.alarm_path()
+    if not path:
+        raise HTTPException(404, "فایل آژیر پیدا نشد")
+    return FileResponse(
+        path,
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 # ------------------------------------------------------------------ websocket
