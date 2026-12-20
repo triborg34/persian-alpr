@@ -628,3 +628,28 @@ code {
 .tools-full { flex: 1 1 100%; }
 /* a quiet bell when there is nothing unread (the glyph stays a bell) */
 .noti-btn:not(.hot) .noti-bell { opacity: 0.5; }
+
+/* -------------------------------------------------------------- /dev console */
+.dev-tabs, .dev-tables { display: flex; flex-wrap: wrap; gap: 6px; }
+.dev-tabs { margin-bottom: 12px; }
+.dev-tables { margin-bottom: 4px; }
+.dev-tab {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  padding: 6px 11px; border-radius: 9px; font-size: 12.5px;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+  font-family: inherit;
+}
+.dev-tab:hover { border-color: #2c3d4f; }
+.dev-tab.on { background: rgba(20, 184, 166, 0.13); border-color: rgba(20, 184, 166, 0.42); color: #7fe6d8; }
+.dev-table { font-size: 12px; }
+.dev-table thead th { position: sticky; top: 0; z-index: 1; }
+.dev-table tbody td { padding: 6px 9px; white-space: nowrap; }
+.dev-json {
+  width: 100%; min-height: 200px; resize: vertical; margin-top: 8px;
+  font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.7;
+  direction: ltr; text-align: left; white-space: pre; overflow: auto;
+}
+.dev-editor {
+  margin: 10px 0 14px; padding: 12px; border-radius: var(--radius);
+  background: var(--panel-2); border: 1px solid var(--line);
+}

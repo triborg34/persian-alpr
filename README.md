@@ -503,6 +503,9 @@ CLI can override them per run too.
 | `ALPR_MODEL_ZIP` | uupload `models.zip` bundle | URL used by `fetch_models.py --with-zip` |
 | `ALPR_FETCH_ZIP` | `0` | `1` makes `run.sh` / `run.ps1` fetch that bundle |
 | `ALPR_LABEL_FONT` | `./fonts/Vazirmatn-Bold.ttf` | font used for Persian overlay text |
+| `ALPR_DEV` | `1` | `0` turns the whole `/dev` console off |
+| `ALPR_DEV_PASSWORD` | *(built-in)* | replaces the hard-coded `/dev` password |
+| `ALPR_DEV_TTL` | `28800` | how long a `/dev` session lasts, in seconds |
 
 Per camera: `fps_limit` (2–4 is plenty for gates; raise for fast highway traffic) and `conf`.
 
@@ -581,11 +584,45 @@ any signed-in user, including operators.
 > An alarm with the blacklist bell switched off still records the alert: an alarm that leaves no trace in
 the panel is worse than no alarm at all.
 
+## 8.8 Developer mode — `/dev`
+
+`http://<host>:8088/dev` is a console that works on the SQLite file **directly**: browse any table, add /
+edit / delete a row, run raw SQL, clear a table, `VACUUM`, download and restore a backup. It is separate
+from the user sign-in on purpose:
+
+* it opens with its own password (one hard-coded value, `gun.gun0914` by default) — a normal admin login is
+  not accepted there, and a dev token is not accepted anywhere else;
+* a successful login mints a short-lived token (`ALPR_DEV_TTL`, 8 h) kept in `sessionStorage`; it dies with
+  the tab;
+* six wrong passwords per ten minutes from one address are refused (HTTP 429);
+* the page sits outside the app shell and outside the sidebar, so it is never one mis-click away from the
+  dashboard.
+
+```
+POST /api/dev/login {password}  -> {token, expires_in}
+GET  /api/dev/session | /info | /tables
+GET  /api/dev/table/{table}?limit&offset      POST /api/dev/table/{table}
+PATCH /api/dev/table/{table}/{rowid}          DELETE /api/dev/table/{table}/{rowid}
+POST /api/dev/sql {sql} | /clear {table} | /vacuum
+GET  /api/dev/backup?with_detections=1        POST /api/dev/restore?mode=merge|replace
+```
+
+Every route except `/login` needs the dev token in `X-Dev-Token`; table and column names are checked
+against `sqlite_master` before they reach a statement, so the only thing that can be injected is SQL you
+type into the SQL tab yourself. A NOT NULL or UNIQUE violation comes back as a readable 400 instead of a
+stack trace.
+
+> **The password is in the source, so anyone who can read this repository knows it.** Before exposing a
+gate machine to a network, either set `ALPR_DEV_PASSWORD` (the built-in value then stops working) or
+turn the console off completely with `ALPR_DEV=0`. Changing the password needs a restart; the settings
+page reports which of the two is in use.
+
 ## 9. Tests
 
 ```bash
 python tests/smoke.py        # parser + province/usage tables + engine accuracy/latency on real samples
 python tests/gate_notify.py  # gate + alerts against a fake NRC controller on a local socket
+python tests/dev_mode.py     # /dev console: password, token isolation, CRUD, SQL, vacuum, backup
 ```
 
 The suite also covers the switchers and the reference data: model catalog + detector catalog, the
@@ -605,8 +642,10 @@ alpr-persian/
 │                    province_data (plate_data.json), free zones, pipeline,
 │                    ort_providers (TensorRT/CUDA/CPU), safe_io (ASCII snapshots)
 ├── backend/         FastAPI app, SQLite layer, camera workers, grabber, event bus,
-│                    relay (gate worker), nrc_device (NRC relay client), notify (alerts + alarm)
-├── frontend/        React + Vite dashboard (RTL Persian), alert bell in components/Notifications.jsx
+│                    relay (gate worker), nrc_device (NRC relay client), notify (alerts + alarm),
+│                    devtools (/dev console: direct SQL, CRUD, vacuum, backup)
+├── frontend/        React + Vite dashboard (RTL Persian), alert bell in components/Notifications.jsx,
+│                    /dev console in pages/Dev.jsx
 ├── models/          ONNX weights (downloaded) + chars_v26.labels.json + plate_data.json
 ├── data/            alpr.db, snapshots/, demo_gate.mp4
 ├── assets/          alarm.mp3 (served at /api/alarm.mp3)

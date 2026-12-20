@@ -13,6 +13,7 @@ import Gallery from './pages/Gallery.jsx'
 import Login from './pages/Login.jsx'
 import Users from './pages/Users.jsx'
 import Notifications from './components/Notifications.jsx'
+import Dev from './pages/Dev.jsx'
 
 const NAV = [
   { to: '/', label: 'داشبورد', icon: '▤' },
@@ -48,6 +49,10 @@ const titleFor = (path) =>
 
 export default function App() {
   const loc = useLocation()
+
+  // /dev is a separate console with its own password (backend/devtools.py): it
+  // must not wait for — or share — the normal sign-in session.
+  if (loc.pathname === '/dev' || loc.pathname.startsWith('/dev/')) return <Dev />
   const [health, setHealth] = useState(null)
   const [live, setLive] = useState(false)
   // undefined = still checking, null = signed out, object = signed in

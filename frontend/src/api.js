@@ -144,6 +144,69 @@ export const api = {
   authUrl: withSession,
 }
 
+// ------------------------------------------------------------- developer mode
+const DEV_KEY = 'alpr.dev'
+export const getDevToken = () => sessionStorage.getItem(DEV_KEY) || ''
+export const setDevToken = (t) => (t ? sessionStorage.setItem(DEV_KEY, t) : sessionStorage.removeItem(DEV_KEY))
+export const clearDevToken = () => sessionStorage.removeItem(DEV_KEY)
+
+/** `/dev` talks to /api/dev with its own short-lived token, never a user session. */
+async function devReq(path, opts = {}) {
+  const token = getDevToken()
+  const res = await fetch('/api/dev' + path, {
+    ...opts,
+    headers: {
+      ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { 'X-Dev-Token': token } : {}),
+      ...(opts.headers || {}),
+    },
+  })
+  if (res.status === 401) {
+    clearDevToken()
+    throw new Error('نشست بخش توسعه منقضی شد؛ دوباره وارد شوید')
+  }
+  if (!res.ok) {
+    let msg = res.statusText
+    try {
+      msg = (await res.json()).detail || msg
+    } catch {
+      /* keep */
+    }
+    throw new Error(msg)
+  }
+  return res.headers.get('content-type')?.includes('json') ? res.json() : res
+}
+
+export const devApi = {
+  login: (password) => devReq('/login', { method: 'POST', body: JSON.stringify({ password }) }),
+  session: () => devReq('/session'),
+  info: () => devReq('/info'),
+  tables: () => devReq('/tables'),
+  rows: (table, limit = 25, offset = 0) =>
+    devReq(`/table/${encodeURIComponent(table)}?limit=${limit}&offset=${offset}`),
+  insert: (table, values) =>
+    devReq(`/table/${encodeURIComponent(table)}`, { method: 'POST', body: JSON.stringify(values) }),
+  update: (table, rid, values) =>
+    devReq(`/table/${encodeURIComponent(table)}/${rid}`, { method: 'PATCH', body: JSON.stringify(values) }),
+  remove: (table, rid) =>
+    devReq(`/table/${encodeURIComponent(table)}/${rid}`, { method: 'DELETE' }),
+  sql: (sql) => devReq('/sql', { method: 'POST', body: JSON.stringify({ sql }) }),
+  clear: (table) => devReq('/clear', { method: 'POST', body: JSON.stringify({ table }) }),
+  vacuum: () => devReq('/vacuum', { method: 'POST' }),
+  backupUrl: (withDetections = false) =>
+    `/api/dev/backup${withDetections ? '?with_detections=1&dev=' : '?dev='}` + encodeURIComponent(getDevToken()),
+  restore: async (payload, mode = 'merge') => {
+    const res = await fetch(`/api/dev/restore?mode=${mode}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Dev-Token': getDevToken() },
+      body: JSON.stringify(payload),
+    })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(body.detail || 'بازگردانی انجام نشد')
+    return body
+  },
+}
+
 export function wsUrl() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   const t = getToken()

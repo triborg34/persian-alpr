@@ -132,6 +132,12 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Persian ALPR", version="1.0.0", lifespan=lifespan)
+
+# Developer mode (/dev): its own hard-coded password and its own token, so it is
+# deliberately outside the user/session system below.
+from backend import devtools  # noqa: E402  (after `app` exists)
+
+app.include_router(devtools.router)
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
 )
@@ -169,6 +175,10 @@ def _needs_admin(request) -> bool:
 async def auth_guard(request, call_next):
     """Require a valid token (or the legacy ALPR_API_KEY) on every API call."""
     path = request.url.path
+    # /api/dev has its own password and token check (backend/devtools.py); a
+    # signed-in operator must not be able to reach it and vice versa.
+    if path.startswith("/api/dev"):
+        return await call_next(request)
     if request.method == "OPTIONS" or not path.startswith("/api") or path in PUBLIC_PATHS:
         return await call_next(request)
 
