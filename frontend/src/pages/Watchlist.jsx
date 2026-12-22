@@ -25,6 +25,21 @@ export default function Watchlist() {
   const open = () => { setForm({ ...BLANK }); setErr(''); setMsg('') }
   const close = () => setForm(null)
 
+  /** Edit an existing row: same modal, prefilled, saved with PUT. */
+  const edit = (w) => {
+    setErr('')
+    setMsg('')
+    setForm({
+      id: w.id,
+      plate: w.plate || '',
+      first_name: w.first_name || '',
+      family: w.family || '',
+      vehicle: w.vehicle || '',
+      list_type: w.list_type || 'whitelist',
+      note: w.note || '',
+    })
+  }
+
   const save = async () => {
     setErr('')
     if (!form.plate.trim()) { setErr('شماره پلاک الزامی است'); return }
@@ -34,9 +49,17 @@ export default function Watchlist() {
     }
     setBusy(true)
     try {
-      const r = await api.addWatch(form)
+      const body = {
+        plate: form.plate,
+        first_name: form.first_name,
+        family: form.family,
+        vehicle: form.vehicle,
+        list_type: form.list_type,
+        note: form.note,
+      }
+      const r = form.id ? await api.updateWatch(form.id, body) : await api.addWatch(body)
       setMsg(
-        `«${form.first_name} ${form.family}» ثبت شد` +
+        `«${form.first_name} ${form.family}» ${form.id ? 'ویرایش شد' : 'ثبت شد'}` +
         (r.parsed?.province ? ` — ${r.parsed.province}${r.parsed.area ? ' / ' + r.parsed.area : ''}` : ''),
       )
       setForm(null)
@@ -77,7 +100,10 @@ export default function Watchlist() {
                 <td className="muted">{w.vehicle || '—'}</td>
                 <td className="muted">{w.note || '—'}</td>
                 <td>
-                  <button className="btn sm danger" onClick={() => del(w.id)}>حذف</button>
+                  <div className="row" style={{ gap: 4 }}>
+                    <button className="btn sm" onClick={() => edit(w)}>ویرایش</button>
+                    <button className="btn sm danger" onClick={() => del(w.id)}>حذف</button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -119,7 +145,11 @@ export default function Watchlist() {
         <div className="modal-bg" onClick={close}>
           <div className="card modal" onClick={(e) => e.stopPropagation()}>
             <div className="spread" style={{ marginBottom: 14 }}>
-              <div className="section-title">افزودن فرد به لیست</div>
+              <div className="section-title">
+                {form.id
+                  ? `ویرایش «${form.first_name} ${form.family}»`
+                  : 'افزودن فرد به لیست'}
+              </div>
               <button className="btn sm" onClick={close}>بستن</button>
             </div>
             {err && <div className="err">{err}</div>}

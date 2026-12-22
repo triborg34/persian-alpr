@@ -26,30 +26,118 @@ const jsonText = (v) => {
   }
 }
 
-/** One row as editable JSON (the columns are whatever the table has). */
-function RowEditor({ row, columns, onCancel, onSave, onDelete, title, initialError = '' }) {
-  const [text, setText] = useState(row ? JSON.stringify(row, null, 2) : '{\n  \n}')
+const BOOL_NAME = /^(gate|alarm|seen|active|enabled|save_frames|is_.*|notify_.*|.*_enabled)$/i
+
+/** How a column should be typed in the form: text, number or 0/1. */
+function colKind(col) {
+  const t = String(col?.type || '').toUpperCase()
+  if (/BOOL/.test(t)) return 'bool'
+  if (BOOL_NAME.test(col?.name || '') && !/TEXT/.test(t)) return 'bool'
+  if (/INT|REAL|NUM|FLOA|DOUB|DEC/.test(t)) return 'number'
+  return 'text'
+}
+
+function castValue(col, raw) {
+  if (raw === undefined || raw === null || raw === '') return col?.required ? '' : null
+  const kind = colKind(col)
+  if (kind === 'bool') return String(raw) === '1' || String(raw).toLowerCase() === 'true' ? 1 : 0
+  if (kind === 'number') {
+    const n = Number(raw)
+    return Number.isFinite(n) ? n : raw
+  }
+  return raw
+}
+
+/**
+ * Row editor with two ways in:
+ *  - «فیلد به فیلد»: one input per column of this table, typed by its SQL type
+ *    (INTEGER -> number, BOOLEAN -> 0/1, text -> input, long values -> textarea).
+ *    Default for a new row: fill what you need, leave the rest empty (= NULL).
+ *  - «JSON خام»: the whole row as an object, for a value the form cannot express.
+ * Switching modes keeps what has already been typed.
+ */
+function RowEditor({ row, columns, meta, onCancel, onSave, onDelete, title, initialError = '' }) {
+  const cols = useMemo(
+    () => (meta && meta.length ? meta.filter((c) => !c.pk) : (columns || []).map((name) => ({ name, type: '' }))),
+    [meta, columns],
+  )
+  const start = row || {}
+  const [mode, setMode] = useState('fields')
+  const [values, setValues] = useState(() => {
+    const out = {}
+    for (const c of cols) {
+      const v = start[c.name]
+      out[c.name] = v === null || v === undefined ? '' : String(v)
+    }
+    return out
+  })
+  const [text, setText] = useState(
+    Object.keys(start).length ? JSON.stringify(start, null, 2) : '{\n  \n}',
+  )
   const [err, setErr] = useState(initialError)
   const [busy, setBusy] = useState(false)
 
-  const save = async () => {
-    let parsed
+  /** fields -> JSON */
+  const toJson = () => {
+    const out = {}
+    for (const c of cols) {
+      const v = castValue(c, values[c.name])
+      if (v !== null) out[c.name] = v
+    }
+    setText(JSON.stringify(out, null, 2))
+    setMode('json')
+  }
+
+  /** JSON -> fields (stays in JSON mode while the text is not valid) */
+  const toFields = () => {
     try {
-      parsed = JSON.parse(text)
+      const parsed = JSON.parse(text)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const next = {}
+        for (const c of cols) {
+          const v = parsed[c.name]
+          next[c.name] = v === null || v === undefined ? '' : String(v)
+        }
+        setValues(next)
+        setErr('')
+        setMode('fields')
+        return
+      }
+      setErr('JSON باید یک آبجکت باشد')
     } catch (e) {
       setErr('JSON معتبر نیست: ' + e.message)
-      return
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      setErr('یک آبجکت JSON لازم است')
-      return
+  }
+
+  const save = async () => {
+    let payload
+    if (mode === 'json') {
+      try {
+        payload = JSON.parse(text)
+      } catch (e) {
+        setErr('JSON معتبر نیست: ' + e.message)
+        return
+      }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        setErr('یک آبجکت JSON لازم است')
+        return
+      }
+    } else {
+      payload = {}
+      for (const c of cols) {
+        const v = castValue(c, values[c.name])
+        if (v !== null) payload[c.name] = v
+      }
+      if (!Object.keys(payload).length) {
+        setErr('حداقل یک فیلد را پر کنید')
+        return
+      }
     }
-    const values = { ...parsed }
-    delete values.__rowid__
+    delete payload.__rowid__
     setBusy(true)
     setErr('')
     try {
-      await onSave(values)
+      await onSave(payload)
     } catch (e) {
       setErr(e.message)
       setBusy(false)
@@ -60,14 +148,73 @@ function RowEditor({ row, columns, onCancel, onSave, onDelete, title, initialErr
     <div className="dev-editor">
       <div className="spread">
         <div className="section-title" style={{ fontSize: 13 }}>{title}</div>
-        <span className="muted" style={{ fontSize: 11 }}>{columns.join(' · ')}</span>
+        <div className="row" style={{ gap: 4 }}>
+          <button
+            className={'btn sm' + (mode === 'fields' ? ' primary' : '')}
+            onClick={() => (mode === 'json' ? toFields() : null)}
+          >
+            فیلد به فیلد
+          </button>
+          <button
+            className={'btn sm' + (mode === 'json' ? ' primary' : '')}
+            onClick={() => (mode === 'fields' ? toJson() : null)}
+          >
+            JSON خام
+          </button>
+        </div>
       </div>
-      <textarea
-        className="input dev-json"
-        spellCheck={false}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-      />
+
+      {mode === 'fields' ? (
+        <div className="dev-fields">
+          {cols.map((c) => {
+            const kind = colKind(c)
+            const long = kind === 'text' && String(values[c.name] || '').length > 48
+            return (
+              <label key={c.name} className={'dev-field' + (c.required ? ' req' : '')}>
+                <span className="dev-field-name">
+                  {c.name}
+                  <span className="muted"> {kind === 'bool' ? 'BOOL' : kind === 'number' ? 'NUM' : c.type || 'TEXT'}</span>
+                  {c.required && <span className="dev-req"> *</span>}
+                </span>
+                {kind === 'bool' ? (
+                  <select
+                    className="input"
+                    value={values[c.name]}
+                    onChange={(e) => setValues({ ...values, [c.name]: e.target.value })}
+                  >
+                    <option value="">NULL</option>
+                    <option value="1">1 — بله</option>
+                    <option value="0">0 — خیر</option>
+                  </select>
+                ) : long ? (
+                  <textarea
+                    className="input"
+                    rows={3}
+                    value={values[c.name]}
+                    onChange={(e) => setValues({ ...values, [c.name]: e.target.value })}
+                  />
+                ) : (
+                  <input
+                    className="input"
+                    type={kind === 'number' ? 'number' : 'text'}
+                    value={values[c.name]}
+                    placeholder={c.required ? 'الزامی' : 'خالی = NULL'}
+                    onChange={(e) => setValues({ ...values, [c.name]: e.target.value })}
+                  />
+                )}
+              </label>
+            )
+          })}
+        </div>
+      ) : (
+        <textarea
+          className="input dev-json"
+          spellCheck={false}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      )}
+
       {err && <div className="err">{err}</div>}
       <div className="row" style={{ gap: 6, marginTop: 8 }}>
         <button className="btn primary" onClick={save} disabled={busy}>ذخیره</button>
@@ -75,6 +222,9 @@ function RowEditor({ row, columns, onCancel, onSave, onDelete, title, initialErr
         {onDelete && (
           <button className="btn danger" onClick={onDelete} disabled={busy}>حذف این ردیف</button>
         )}
+        <span className="muted" style={{ fontSize: 11, marginInlineStart: 'auto' }}>
+          {mode === 'fields' ? 'فیلدهای خالی ذخیره نمی‌شوند' : (columns || []).join(' · ')}
+        </span>
       </div>
     </div>
   )
@@ -202,6 +352,7 @@ function TablesTab({ tables, onChanged }) {
           }
           row={edit.row || tableDefaults(table)}
           columns={columns}
+          meta={table?.columns || []}
           initialError={edit.error || ''}
           onCancel={() => setEdit(null)}
           onSave={async (values) => {

@@ -579,30 +579,50 @@ async def recognize(file: UploadFile = File(...), save: bool = Query(default=Fal
             frame_name = safe_filename(stamp, d.plate, "upload", "frame")
             if not imwrite_safe(os.path.join(db.SNAPSHOT_DIR, frame_name), vis, quality=85):
                 frame_name = None
-            db.add_detection(
-                {
-                    "ts": db.now_iso(),
-                    "camera_id": None,
-                    "camera_name": "بارگذاری تصویر",
-                    "plate": d.plate,
-                    "plate_display": d.display,
-                    "part1": d.parsed.get("part1"),
-                    "letter": d.parsed.get("letter"),
-                    "part2": d.parsed.get("part2"),
-                    "region": d.parsed.get("region"),
-                    "province": d.parsed.get("province"),
-                    "usage": d.parsed.get("usage"),
-                    "det_conf": d.det_conf,
-                    "ocr_conf": d.ocr_conf,
-                    "direction": None,
-                    "snapshot": name,
-                    "frame_snapshot": frame_name,
-                    "list_match": db.match_watch(d.plate),
-                    "plate_type": d.parsed.get("plate_type", "national"),
-                    "latency_ms": ms,
-                    "bbox": str(list(d.bbox)),
-                }
-            )
+            # an uploaded image is a detection like any other: the bell, the
+            # gate and the alarm must react to it exactly as a camera frame does
+            person = db.watch_for(d.plate)
+            match = (person or {}).get("list_type")
+            row = {
+                "ts": db.now_iso(),
+                "camera_id": None,
+                "camera_name": "بارگذاری تصویر",
+                "plate": d.plate,
+                "plate_display": d.display,
+                "part1": d.parsed.get("part1"),
+                "letter": d.parsed.get("letter"),
+                "part2": d.parsed.get("part2"),
+                "region": d.parsed.get("region"),
+                "province": d.parsed.get("province"),
+                "usage": d.parsed.get("usage"),
+                "det_conf": d.det_conf,
+                "ocr_conf": d.ocr_conf,
+                "direction": None,
+                "snapshot": name,
+                "frame_snapshot": frame_name,
+                "list_match": match,
+                "plate_type": d.parsed.get("plate_type", "national"),
+                "latency_ms": ms,
+                "bbox": str(list(d.bbox)),
+                "person": {
+                    "name": (person or {}).get("name") or "",
+                    "first_name": (person or {}).get("first_name") or "",
+                    "family": (person or {}).get("family") or "",
+                    "vehicle": (person or {}).get("vehicle") or "",
+                } if person else None,
+            }
+            try:
+                row["id"] = db.add_detection(row)
+            except Exception:
+                row["id"] = None
+            bus.publish({"type": "detection", "data": row})
+            if match in ("whitelist", "blacklist"):
+                try:
+                    from backend import notify
+
+                    notify.on_detection(row)
+                except Exception as exc:  # noqa: BLE001 - never lose the detection
+                    logging.getLogger("alpr").warning("alert for %s failed: %s", d.plate, exc)
     return {"count": len(payload), "latency_ms": ms, "detections": payload}
 
 
@@ -1118,6 +1138,34 @@ def post_watch(w: WatchIn) -> dict:
         vehicle=w.vehicle.strip(),
     )
     return {"id": wid, "parsed": parsed}
+
+
+@app.put("/api/watchlist/{wid}")
+def put_watch(wid: int, w: WatchIn) -> dict:
+    """Edit a person on the list: fix the plate, rename, or move white <-> black."""
+    from engine.reader import canonical
+
+    if not w.plate.strip():
+        raise HTTPException(400, "plate required")
+    if w.list_type not in ("whitelist", "blacklist"):
+        raise HTTPException(400, "list_type must be whitelist or blacklist")
+    plate = canonical(w.plate) or w.plate.strip()
+    if not db.rows("SELECT id FROM watchlist WHERE id=?", (wid,)):
+        raise HTTPException(404, "این فرد در لیست نیست")
+    clash = db.rows("SELECT id FROM watchlist WHERE plate=? AND id<>?", (plate, wid))
+    if clash:
+        raise HTTPException(409, f"پلاک {plate} از قبل در لیست است (ردیف {clash[0]['id']})")
+    changed = db.update_watch(
+        wid,
+        plate,
+        w.name,
+        w.list_type,
+        w.note,
+        first_name=w.first_name.strip(),
+        family=w.family.strip(),
+        vehicle=w.vehicle.strip(),
+    )
+    return {"id": wid, "updated": changed, "parsed": decode_full(parse_plate(plate))}
 
 
 @app.delete("/api/watchlist/{wid}")

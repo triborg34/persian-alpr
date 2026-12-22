@@ -92,6 +92,8 @@ export const api = {
   plateData: () => req('/plate_data'),
   watchlist: () => req('/watchlist'),
   addWatch: (body) => req('/watchlist', { method: 'POST', body: JSON.stringify(body) }),
+  updateWatch: (id, body) =>
+    req(`/watchlist/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteWatch: (id) => req(`/watchlist/${id}`, { method: 'DELETE' }),
   recognize: async (file, save = false) => {
     const fd = new FormData()

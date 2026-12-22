@@ -3,8 +3,10 @@ import { useNavigate } from 'react-router-dom'
 import { api, fmtTime, toFa } from '../api'
 
 const MUTE_KEY = 'alpr.alarm.muted'
+const DESKTOP_KEY = 'alpr.notify.desktop'
 const TOAST_MS = 9000
 const RING_MS = 6000
+const POLL_MS = 20000   // safety net: the websocket may sit behind a proxy that drops idle frames
 
 /**
  * The alert bell: white/black list hits from the websocket, an unread counter,
@@ -22,7 +24,11 @@ export default function Notifications() {
   const [open, setOpen] = useState(false)
   const [toasts, setToasts] = useState([])
   const [muted, setMuted] = useState(() => localStorage.getItem(MUTE_KEY) === '1')
+  const [desktop, setDesktop] = useState(
+    () => localStorage.getItem(DESKTOP_KEY) === '1' && typeof Notification !== 'undefined',
+  )
   const [needsGesture, setNeedsGesture] = useState(false)
+  const [deskHint, setDeskHint] = useState('')
   const audioRef = useRef(null)
   const ringTimer = useRef(null)
   const seenIds = useRef(new Set())
@@ -66,6 +72,71 @@ export default function Notifications() {
     return () => window.removeEventListener('pointerdown', unlock)
   }, [])
 
+  // ------------------------------------------------- OS notification (desktop)
+  /** Also raise a system notification, so an alert is seen outside the tab. */
+  const showDesktop = useCallback(
+    (n) => {
+      if (!desktop || !n || typeof Notification === 'undefined') return
+      if (Notification.permission !== 'granted') return
+      const black = n.list_type === 'blacklist'
+      try {
+        const note = new Notification(black ? '⛔ پلاک لیست سیاه' : '✅ پلاک لیست سفید', {
+          body:
+            [n.plate_display || n.plate, n.person, n.camera_name].filter(Boolean).join(' · ') || '—',
+          tag: `alpr-${n.plate || ''}-${n.ts || ''}`,
+          dir: 'rtl',
+          lang: 'fa',
+          silent: true, // the mp3 alarm is the sound, not a second beep
+        })
+        note.onclick = () => {
+          window.focus()
+          if (n.detection_id) nav(`/detection/${n.detection_id}`)
+          note.close()
+        }
+      } catch {
+        /* some browsers only allow service-worker notifications; the toast still shows */
+      }
+    },
+    [desktop, nav],
+  )
+
+  const toggleDesktop = async () => {
+    const next = !desktop
+    if (next && typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+      try {
+        const p = await Notification.requestPermission()
+        if (p !== 'granted') setDeskHint('مرورگر اجازه اعلان نداد؛ از تنظیمات سایت اجازه دهید.')
+        else setDeskHint('')
+      } catch {
+        setDeskHint('این مرورگر اعلان دسکتاپ را پشتیبانی نمی‌کند.')
+      }
+    }
+    if (next && typeof Notification === 'undefined') setDeskHint('این مرورگر اعلان دسکتاپ را پشتیبانی نمی‌کند.')
+    setDesktop(next)
+    localStorage.setItem(DESKTOP_KEY, next ? '1' : '0')
+  }
+
+  /** Fire a real alert from the server so the operator can see/hear it now. */
+  const testAlert = async () => {
+    try {
+      const r = await api.testNotification('blacklist')
+      const n = r.sent || {}
+      showDesktop(n)
+      if (n.alarm) ring()
+      // the websocket normally shows this within milliseconds; drop in a local
+      // copy only when it did not, so the button never paints two toasts
+      setTimeout(() => {
+        setToasts((t) =>
+          t.some((x) => x.data?.ts === n.ts && x.data?.plate === n.plate)
+            ? t
+            : [...t, { key: `t${Date.now()}`, kind: n.list_type || 'blacklist', data: n }].slice(-4),
+        )
+      }, 1200)
+    } catch (e) {
+      setDeskHint(e.message)
+    }
+  }
+
   useEffect(() => () => stopRing(), [stopRing])
 
   // ---------------------------------------------------------------- load + live
@@ -100,6 +171,7 @@ export default function Notifications() {
           setUnseen((u) => u + 1)
         }
         setToasts((t) => [...t, { key: `n${Date.now()}-${Math.random()}`, kind: n.list_type, data: n }].slice(-4))
+        showDesktop(n)
         if (n.alarm) ring()
         return
       }
@@ -111,7 +183,35 @@ export default function Notifications() {
     }
     window.addEventListener('alpr:ws', onWs)
     return () => window.removeEventListener('alpr:ws', onWs)
-  }, [ring])
+  }, [ring, showDesktop])
+
+  // Polling fallback: if the socket is down (proxy, sleep, flaky link) the alert
+  // would otherwise be invisible until the next reload.
+  useEffect(() => {
+    const tick = () => {
+      api
+        .notifications(60)
+        .then((r) => {
+          const items = r.items || []
+          const fresh = items.filter((n) => n.id && !seenIds.current.has(n.id))
+          if (!fresh.length) {
+            setUnseen(r.unseen || 0)
+            return
+          }
+          fresh.forEach((n) => seenIds.current.add(n.id))
+          setItems(items)
+          setUnseen(r.unseen || 0)
+          fresh.slice(0, 3).forEach((n) => {
+            setToasts((t) => [...t, { key: `p${n.id}`, kind: n.list_type, data: n }].slice(-4))
+            showDesktop(n)
+            if (n.alarm) ring()
+          })
+        })
+        .catch(() => {})
+    }
+    const id = setInterval(tick, POLL_MS)
+    return () => clearInterval(id)
+  }, [ring, showDesktop])
 
   // toasts retire on their own
   useEffect(() => {
@@ -177,7 +277,13 @@ export default function Notifications() {
                   اعلان‌ها
                   {unseen > 0 && <span className="tag red" style={{ marginInlineStart: 8 }}>{toFa(unseen)} جدید</span>}
                 </div>
-                <div className="row" style={{ gap: 6 }}>
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  <button className="btn sm" onClick={testAlert} title="یک اعلان آزمایشی از سرور">
+                    تست اعلان
+                  </button>
+                  <button className="btn sm" onClick={toggleDesktop}>
+                    {desktop ? 'اعلان دسکتاپ: روشن' : 'اعلان دسکتاپ: خاموش'}
+                  </button>
                   <button className="btn sm" onClick={toggleMute}>
                     {muted ? 'روشن کردن صدا' : 'خاموش کردن صدا'}
                   </button>
@@ -186,6 +292,10 @@ export default function Notifications() {
                   )}
                 </div>
               </div>
+
+              {deskHint && (
+                <div className="noti-gate-hint" onClick={() => setDeskHint('')}>{deskHint}</div>
+              )}
 
               {needsGesture && !muted && (
                 <div className="noti-gate-hint" onClick={() => ring()}>

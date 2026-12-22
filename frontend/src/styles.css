@@ -653,3 +653,19 @@ code {
   margin: 10px 0 14px; padding: 12px; border-radius: var(--radius);
   background: var(--panel-2); border: 1px solid var(--line);
 }
+/* per-column inputs for a new/edited row (Dev -> جدول -> افزودن ردیف) */
+.dev-fields {
+  display: grid; gap: 8px; margin-top: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+.dev-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dev-field-name {
+  font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 4px;
+  font-family: ui-monospace, Consolas, monospace; direction: ltr; justify-content: flex-start;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dev-field.req .dev-field-name { color: #f0c674; }
+.dev-req { color: var(--red); font-weight: 700; }
+.dev-field .input { font-size: 12.5px; padding: 6px 8px; }
+.dev-field textarea.input { resize: vertical; min-height: 62px; }
+.dev-field select.input { cursor: pointer; }

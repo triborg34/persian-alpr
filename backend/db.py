@@ -285,6 +285,25 @@ def add_watch(
     )
 
 
+def update_watch(
+    wid: int,
+    plate: str,
+    name: str = "",
+    list_type: str = "whitelist",
+    note: str = "",
+    first_name: str = "",
+    family: str = "",
+    vehicle: str = "",
+) -> int:
+    """Rewrite one watchlist row in place (the plate itself may be corrected)."""
+    full = (name or f"{first_name} {family}".strip()).strip()
+    return execute(
+        "UPDATE watchlist SET plate=?, name=?, first_name=?, family=?, vehicle=?,"
+        " list_type=?, note=? WHERE id=?",
+        (plate, full, first_name, family, vehicle, list_type, note, wid),
+    )
+
+
 def watch_for(plate: str) -> Optional[Dict[str, Any]]:
     """Full watchlist row for a plate (person details), or None."""
     return one("SELECT * FROM watchlist WHERE plate=?", (plate,))
