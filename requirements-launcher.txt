@@ -1,0 +1,6 @@
+# Only for the graphical launcher (windows/alpr_launcher.py): correct Persian
+# shaping + right-to-left word order in Tk. Pure Python, tiny, and installed
+# from wheels/ like everything else — the GUI falls back to a simple reversal
+# if they are missing, so this file is optional.
+arabic-reshaper==3.1.0
+python-bidi==0.6.12

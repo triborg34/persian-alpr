@@ -9,6 +9,9 @@
 # If PowerShell blocks the script once, allow it for this session:
 #   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
+# NOTE: this script downloads the ONNX weights on first start. For a machine
+# without internet use RUN.bat (graphical launcher, installs from .\wheels).
+
 param(
     [switch]$Gpu,
     [ValidateSet("auto", "tensorrt", "cuda", "openvino", "cpu", "")]

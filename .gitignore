@@ -39,3 +39,16 @@ samples/freezone/
 
 # fetched PyTorch/Hezar OCR models (scripts/fetch_hezar.py)
 models/hezar/
+
+# offline bundle built by scripts/make_offline_bundle.py (big binaries, not source)
+wheels/
+# launcher state / crash log
+data/launcher.json
+data/launcher.log
+.venv-linux/
+# pyinstaller build (see windows/build_exe.bat)
+dist/
+build/
+.venv-build/
+Persian-ALPR-Launcher
+Persian-ALPR-Launcher.exe

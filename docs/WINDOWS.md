@@ -1,5 +1,10 @@
 # Running on Windows
 
+> **No internet on this PC?** Use the graphical launcher instead of the steps below:
+> double-click **`RUN.bat`** — it builds `.venv` from the local `wheels/` folder and opens a
+> window where you pick the port. Details: [OFFLINE_WINDOWS.md](OFFLINE_WINDOWS.md).
+> The `run.ps1` route below fetches the model weights from the Hub on first start.
+
 Two goals: start the system, and optionally put a GPU behind it.
 
 ## 1. Start it (CPU)
