@@ -34,6 +34,48 @@ if FROZEN:
 else:
     ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 VENV_DIR = os.path.join(ROOT, ".venv")
+
+
+def _bundled_server() -> bool:
+    """A 'fat' build carries uvicorn+backend inside the exe: no venv, no Python."""
+    if not FROZEN:
+        return False
+    try:
+        import importlib.util as iu
+
+        return iu.find_spec("uvicorn") is not None and iu.find_spec("backend") is not None
+    except Exception:
+        return False
+
+
+INPROC = _bundled_server()
+
+
+class _StreamToQueue:
+    """sys.stdout/stderr replacement that pushes complete lines into the GUI queue."""
+
+    def __init__(self, put):
+        self._put = put
+        self._buf = ""
+
+    def write(self, text: str) -> int:
+        self._buf += text
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            if line.strip():
+                self._put(line.rstrip())
+        return len(text)
+
+    def flush(self) -> None:
+        if self._buf.strip():
+            self._put(self._buf.rstrip())
+        self._buf = ""
+
+    def isatty(self) -> bool:
+        return False
+
+    def fileno(self):
+        raise OSError("no fileno")
 CONFIG = os.path.join(ROOT, "data", "launcher.json")
 IS_WIN = os.name == "nt"
 
@@ -258,7 +300,7 @@ def main() -> int:
 
     cfg = load_config()
     q: queue.Queue = queue.Queue()
-    state = {"proc": None, "healthy": False, "stopping": False}
+    state = {"proc": None, "healthy": False, "stopping": False, "server": None, "thread": None}
 
     bg = "#f4f6f6"
     root.configure(bg=bg)
@@ -355,18 +397,58 @@ def main() -> int:
         return venv_python() or None
 
     def running() -> bool:
+        if INPROC:
+            th = state["thread"]
+            return th is not None and th.is_alive()
         p = state["proc"]
         return p is not None and p.poll() is None
 
     # ---- background workers (they only ever talk through the queue) --------
     def work_setup() -> None:
+        if INPROC:
+            q.put(("log", "این نسخه همه پکیج‌ها را همراه خود دارد — نیازی به آماده‌سازی نیست.", "ok"))
+            return
         q.put(("log", "— آماده‌سازی محیط اجرا —", "ok"))
         ok = create_venv(lambda m: q.put(("log", m, None)))
         q.put(("log", "محیط آماده است." if ok else "آماده‌سازی ناقص ماند؛ لاگ بالا را ببینید.",
                "ok" if ok else "err"))
         q.put(("setup_done", ok, None))
 
+    def check_inline() -> None:
+        """The fat build has no scripts/ on disk: run the checks in-process."""
+        q.put(("log", f"— بررسی نصب کامل — پایتون {sys.version.split()[0]} "
+                      f"({'64' if sys.maxsize > 2**32 else '32'}-bit)", "ok"))
+        for mod in ("fastapi", "uvicorn", "onnxruntime", "cv2", "numpy", "PIL", "psutil"):
+            try:
+                __import__(mod)
+                q.put(("log", f"[OK  ] {mod}", None))
+            except Exception as exc:
+                q.put(("log", f"[FAIL] {mod}: {exc}", "err"))
+        try:
+            import onnxruntime as ort
+
+            q.put(("log", "[OK  ] providers: " + ", ".join(ort.get_available_providers()), None))
+        except Exception:
+            pass
+        models_dir = os.environ.get("ALPR_MODELS") or os.path.join(ROOT, "models")
+        bundle = getattr(sys, "_MEIPASS", "")
+        for cand in (models_dir, os.path.join(bundle, "models") if bundle else ""):
+            if cand and os.path.isdir(cand):
+                have = [f for f in os.listdir(cand) if f.endswith((".onnx", ".json"))]
+                q.put(("log", f"[OK  ] models: {cand} ({len(have)} files)", None))
+                break
+        else:
+            q.put(("log", "[FAIL] هیچ پوشه مدلی پیدا نشد", "err"))
+        dist = os.path.join(bundle, "frontend", "dist") if bundle else os.path.join(ROOT, "frontend", "dist")
+        q.put(("log", ("[OK  ] dashboard: " if os.path.isfile(os.path.join(dist, "index.html"))
+                       else "[FAIL] dashboard missing: ") + dist,
+               None if os.path.isfile(os.path.join(dist, "index.html")) else "err"))
+        q.put(("log", "", None))
+
     def work_check() -> None:
+        if INPROC:
+            check_inline()
+            return
         py = server_python() or sys.executable
         q.put(("log", "— بررسی آفلاین بودن نصب —", "ok"))
         cmd = [py, os.path.join(ROOT, "scripts", "offline_check.py")]
@@ -380,6 +462,35 @@ def main() -> int:
             q.put(("log", line.rstrip(), None))
         proc.wait()
         q.put(("log", "", None))
+
+    def work_inprocess(port: int, host: str) -> None:
+        """Fat build: uvicorn runs inside this process (the exe *is* the Python)."""
+        import uvicorn
+
+        stream = _StreamToQueue(lambda line: q.put(("log", line, None)))
+        sys.stdout = stream
+        sys.stderr = stream
+        try:
+            from backend.main import app as fastapi_app
+
+            config = uvicorn.Config(fastapi_app, host=host, port=port, log_level="info",
+                                    timeout_graceful_shutdown=3, access_log=True)
+            server = uvicorn.Server(config)
+            state["server"] = server
+            q.put(("log", f"uvicorn in-process on {host}:{port}", "ok"))
+            server.run()
+        except BaseException as exc:                      # keep the window alive
+            import traceback
+
+            q.put(("log", "اجرای سرور ناموفق بود: " + repr(exc), "err"))
+            for line in traceback.format_exc().splitlines()[-8:]:
+                q.put(("log", line, "err"))
+            q.put(("exit", 1, None))
+        else:
+            q.put(("exit", 0, None))
+        finally:
+            state["server"] = None
+            sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
 
     def work_health(port: int) -> None:
         deadline = time.time() + 180
@@ -414,6 +525,41 @@ def main() -> int:
             messagebox.showerror(fa("پورت نامعتبر"), fa(str(exc)))
             return
         host = "0.0.0.0" if lan_var.get() else "127.0.0.1"
+
+        if INPROC:                                # fat exe: no interpreter to find
+            if not port_free(port, host):
+                messagebox.showerror(fa("پورت اشغال است"),
+                                     fa(f"پورت {port} همین حالا توسط برنامه دیگری استفاده می‌شود.\n"
+                                        "یک پورت دیگر (مثلاً 8090) انتخاب کنید."))
+                return
+            cfg.update({"port": port, "lan": bool(lan_var.get()),
+                        "provider": current_provider(), "open_browser": bool(ob_var.get())})
+            save_config(cfg)
+            os.environ["ALPR_OFFLINE"] = "1"
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            prov = current_provider()
+            if prov != "auto":
+                os.environ["ALPR_PROVIDER"] = prov
+            else:
+                os.environ.pop("ALPR_PROVIDER", None)
+            # data must live next to the exe, not inside the frozen bundle
+            os.makedirs(os.path.join(ROOT, "data"), exist_ok=True)
+            os.environ.setdefault("ALPR_DB", os.path.join(ROOT, "data", "alpr.db"))
+            os.environ.setdefault("ALPR_SNAPSHOTS", os.path.join(ROOT, "data", "snapshots"))
+            if os.path.isdir(os.path.join(ROOT, "models")):
+                os.environ["ALPR_MODELS"] = os.path.join(ROOT, "models")
+            logline("")
+            logline(f"$ uvicorn backend.main:app --host {host} --port {port}   (in-process)", "ok")
+            state["healthy"] = False
+            state["stopping"] = False
+            set_status("در حال راه‌اندازی…", "#f59e0b")
+            url_var.set(f"http://127.0.0.1:{port}/")
+            th = threading.Thread(target=work_inprocess, args=(port, host), daemon=True)
+            state["thread"] = th
+            th.start()
+            threading.Thread(target=work_health, args=(port,), daemon=True).start()
+            return
+
         py = server_python()
         if not py:
             logline("محیط اجرا ساخته نشده — ابتدا «آماده‌سازی» را بزنید.", "err")
@@ -468,6 +614,16 @@ def main() -> int:
         threading.Thread(target=work_health, args=(port,), daemon=True).start()
 
     def do_stop() -> None:
+        if INPROC:
+            server = state["server"]
+            if server is None:
+                set_status("متوقف", "#94a3b8")
+                return
+            state["stopping"] = True
+            set_status("در حال توقف…", "#f59e0b")
+            logline("توقف سرویس…")
+            server.should_exit = True
+            return
         proc = state["proc"]
         if not proc:
             set_status("متوقف", "#94a3b8")
@@ -480,6 +636,10 @@ def main() -> int:
         set_status("متوقف", "#94a3b8")
 
     def do_setup() -> None:
+        if INPROC:
+            messagebox.showinfo(fa("نیازی نیست"),
+                                fa("این نسخه پایتون و همه پکیج‌ها را همراه خود دارد."))
+            return
         if running():
             messagebox.showinfo(fa("در حال اجرا"), fa("اول سرویس را متوقف کنید."))
             return
@@ -534,7 +694,14 @@ def main() -> int:
                         do_open()
                 elif kind == "exit":
                     code = a
-                    if not state["stopping"] and running():
+                    if INPROC:
+                        state["thread"] = None
+                        state["server"] = None
+                        if not state["stopping"] and code not in (0, None):
+                            set_status("متوقف (خطا)", "#dc2626")
+                        else:
+                            set_status("متوقف", "#94a3b8")
+                    elif not state["stopping"] and running():
                         logline(f"سرویس با کد {code} بسته شد.", "err")
                         set_status("متوقف (خطا)", "#dc2626")
                     elif not running():
@@ -573,6 +740,13 @@ def main() -> int:
     sp.bind("<Return>", lambda _e: do_start())
 
     logline("راه‌انداز آماده است.", "ok")
+    if INPROC:
+        logline("نسخه کامل: پایتون و همه پکیج‌ها داخل خود برنامه هستند.", "ok")
+        logline("پورت را انتخاب کنید و «شروع» را بزنید.")
+        threading.Thread(target=work_check, daemon=True).start()
+        root.after(150, drain)
+        root.mainloop()
+        return 0
     py = server_python()
     if not py or not app_ready(py):
         logline("اولین اجرا: محیط اجرا ساخته/کامل می‌شود — کاملاً آفلاین از پوشه wheels.")
