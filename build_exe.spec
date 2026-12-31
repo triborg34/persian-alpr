@@ -1,0 +1,127 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller spec - Persian ALPR server executable (PersianALPR.exe).
+
+    python -m PyInstaller --noconfirm --clean build_exe.spec
+    (or simply:  build_windows.bat)
+
+Result: ``dist\\PersianALPR\\``
+
+    PersianALPR.exe      the server: engine + FastAPI + web dashboard
+    _internal\\          python, fastapi, uvicorn, onnxruntime, opencv, numpy,
+                        pillow, the built dashboard and the ONNX weights
+
+The launcher executable (launcher_exe.spec) is copied into the same folder by
+build_windows.bat, and models\\, fonts\\ and assets\\ may also sit next to the exe
+to override the bundled copies. ``data\\`` (alpr.db + snapshots) is created next
+to the exe on the first start, so replacing the program folder keeps the data.
+
+Nothing is downloaded at runtime: the ONNX weights are bundled.
+"""
+import os
+
+from PyInstaller.utils.hooks import collect_submodules
+
+HERE = os.path.dirname(os.path.abspath(SPEC))          # ...\persian-alpr (project root)
+ROOT = HERE
+
+ICON = os.path.join(HERE, "windows", "alpr.ico")
+icon = ICON if os.path.isfile(ICON) else None
+
+
+def tree(src: str, dest: str, skip=()):
+    """(src, dest) data pairs PyInstaller understands, skipping heavy subfolders."""
+    out = []
+    if not os.path.isdir(src):
+        return out
+    for name in os.listdir(src):
+        if name in skip:
+            continue
+        path = os.path.join(src, name)
+        # a directory keeps its name under dest/, a file goes into dest/
+        out.append((path, os.path.join(dest, name) if os.path.isdir(path) else dest))
+    return out
+
+
+def submodules(name: str) -> list:
+    """collect_submodules for packages that may not be installed on this machine."""
+    try:
+        return collect_submodules(name)
+    except Exception:                                   # noqa: BLE001
+        return []
+
+
+hiddenimports = (
+    submodules("backend")
+    + submodules("engine")
+    + submodules("uvicorn")
+    + submodules("nrcpy")                               # NRC gate relay client (optional)
+    + [
+        "fastapi", "starlette", "pydantic", "multipart", "python_multipart",
+        "onnxruntime", "cv2", "numpy", "PIL", "PIL.Image", "PIL.ImageDraw",
+        "PIL.ImageFont", "psutil", "huggingface_hub",
+        "uvicorn.logging", "uvicorn.loops", "uvicorn.loops.auto",
+        "uvicorn.protocols", "uvicorn.protocols.http", "uvicorn.protocols.http.auto",
+        "uvicorn.protocols.websockets", "uvicorn.protocols.websockets.auto",
+        "uvicorn.lifespan", "uvicorn.lifespan.on",
+        "websockets", "httptools", "watchfiles",
+    ]
+)
+
+datas = []
+datas += tree(os.path.join(ROOT, "frontend", "dist"), "frontend/dist")
+datas += tree(os.path.join(ROOT, "models"), "models", skip=("hezar", ".cache"))   # torch-only + hf cache
+datas += tree(os.path.join(ROOT, "fonts"), "fonts")
+datas += tree(os.path.join(ROOT, "assets"), "assets")
+
+excludes = [
+    "torch", "torchvision", "transformers", "hezar",
+    "matplotlib", "scipy", "pandas", "notebook", "IPython", "pytest",
+    "setuptools", "pip", "wheel", "pydoc_data", "lib2to3", "test",
+    "tkinter", "arabic_reshaper", "bidi",                    # only the launcher uses these
+]
+
+a = Analysis(
+    [os.path.join(ROOT, "server_main.py")],
+    pathex=[ROOT],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=excludes,
+    noarchive=False,
+    optimize=0,
+)
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="PersianALPR",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,                  # UPX + onefile + antivirus = trouble, skip it
+    upx_exclude=[],
+    runtime_tmpdir=None,
+    console=True,               # a server: the launcher captures its stdout
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=icon,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="PersianALPR",
+)
