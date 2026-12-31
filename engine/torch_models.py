@@ -69,16 +69,17 @@ def is_openvino_dir(path: str) -> bool:
 
 
 def ov_device() -> str:
-    """Ultralytics device string for an OpenVINO IR folder (intel:cpu / intel:gpu / intel:npu).
+    """Ultralytics device string for an OpenVINO IR folder: cpu / gpu / npu.
 
     Honours ALPR_OV_DEVICE (CPU | GPU | GPU.0 | NPU), the same variable the
-    OpenVINO ONNX EP uses.
+    OpenVINO ONNX EP uses. Ultralytics >= 8.3 wants the plain device name - the
+    old ``intel:cpu`` form logs a deprecation warning.
     """
     want = os.environ.get("ALPR_OV_DEVICE", "CPU").strip().upper()
     base = want.split(".")[0].split(":")[0]
     if base not in ("CPU", "GPU", "NPU"):
         base = "CPU"
-    return f"intel:{base.lower()}"
+    return base.lower()
 
 
 def resolve_device(device: str = "auto") -> str:

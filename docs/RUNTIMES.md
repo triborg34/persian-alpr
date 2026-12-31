@@ -15,7 +15,7 @@ The matrix:
 | --- | --- | --- |
 | `.pt` | — | torch on `torch_device` → `cuda:0` if torch sees a GPU, else `cpu` |
 | `.pt` | `torch_device = cpu` | torch on the CPU |
-| `*_openvino_model/` folder | — | OpenVINO runtime via Ultralytics on `intel:cpu` / `intel:gpu` / `intel:npu` (`ALPR_OV_DEVICE`) |
+| `*_openvino_model/` folder | — | OpenVINO runtime via Ultralytics on `cpu` / `gpu` / `npu` (`ALPR_OV_DEVICE`) |
 | `.onnx` | `ort_provider = auto` | CUDA when available, else OpenVINO if installed, else CPU |
 | `.onnx` | `ort_provider = cpu` | CPU |
 | `.onnx` | `ort_provider = openvino` | OpenVINO EP (needs `requirements-openvino.txt`) |
@@ -85,12 +85,11 @@ two more catalog entries:
 
 They need `ultralytics` + the `openvino` package (both in `requirements-torch.txt`,
 no torch GPU needed for inference on the Intel box). The device for these follows
-`ALPR_OV_DEVICE` — `CPU` (default), `GPU`, `GPU.0`, `NPU` → `intel:cpu` /
-`intel:gpu` / `intel:npu`. `/api/health` reports them as `openvino:cpu` etc.:
+`ALPR_OV_DEVICE` — `CPU` (default), `GPU`, `GPU.0`, `NPU` → `cpu` / `gpu` / `npu`. `/api/health` reports them as `openvino:cpu` etc.:
 
 ```
-[alpr] detector plate_det_model_openvino_model on intel:cpu (openvino IR)
-[alpr] chars reader chars_best_v26_openvino_model on intel:cpu (openvino IR)
+[alpr] detector plate_det_model_openvino_model on cpu (openvino IR)
+[alpr] chars reader chars_best_v26_openvino_model on cpu (openvino IR)
 ```
 
 **Selecting OpenVINO anywhere switches to these files.** When the runtime resolves
