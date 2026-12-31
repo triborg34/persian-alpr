@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 
 PROVIDERS = ("auto", "cpu", "cuda", "tensorrt", "openvino")
+TORCH_DEVICES = ("auto", "cuda", "cpu")
 
 
 def runtime_root() -> Path:
@@ -41,7 +42,7 @@ def bundle_root() -> Path:
     return Path(__file__).resolve().parent
 
 
-def prepare_environment(provider: str = "auto") -> Path:
+def prepare_environment(provider: str = "auto", torch_device: str = "auto") -> Path:
     """Point every writable path at <root>/data so nothing lands inside the bundle."""
     root = runtime_root()
     data = root / "data"
@@ -55,6 +56,8 @@ def prepare_environment(provider: str = "auto") -> Path:
         os.environ.setdefault("ALPR_MODELS", str(models))
     if provider and provider.lower() != "auto":
         os.environ["ALPR_PROVIDER"] = provider.lower()
+    if torch_device and torch_device.lower() != "auto":
+        os.environ["ALPR_TORCH_DEVICE"] = torch_device.lower()
     os.chdir(root)
     return root
 
@@ -121,11 +124,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default=os.environ.get("ALPR_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("ALPR_PORT", "8088")))
     parser.add_argument("--provider", default=os.environ.get("ALPR_PROVIDER", "auto"),
-                        choices=PROVIDERS)
+                        choices=PROVIDERS, help="onnxruntime execution provider")
+    parser.add_argument("--torch-device", default=os.environ.get("ALPR_TORCH_DEVICE", "auto"),
+                        choices=TORCH_DEVICES, help="device for the .pt (PyTorch) models")
     parser.add_argument("--check", action="store_true", help="print a self check and exit")
     args = parser.parse_args(argv)
 
-    root = prepare_environment(args.provider)
+    root = prepare_environment(args.provider, args.torch_device)
     if args.check:
         return _diagnose()
 
@@ -135,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  health    : http://{'127.0.0.1' if args.host in ('0.0.0.0', '') else args.host}:"
           f"{args.port}/api/health", flush=True)
     print(f"  data      : {root / 'data'}", flush=True)
-    print(f"  provider  : {args.provider}", flush=True)
+    print(f"  provider  : {args.provider} | torch device: {args.torch_device}", flush=True)
 
     import uvicorn
 

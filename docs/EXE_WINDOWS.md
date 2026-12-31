@@ -147,8 +147,11 @@ build_windows.bat
     onnxruntime 1.32.0 -> AzureExecutionProvider, CPUExecutionProvider, CUDAExecutionProvider
 ```
 
-Then on the gate PC the launcher's **Compute** list picks it (`auto` prefers
+Then on the gate PC the launcher's **ONNX** list picks it (`auto` prefers
 CUDA → OpenVINO → CPU; the TensorRT EP is currently disabled in the engine).
+The **Torch** list next to it is the device for the `.pt` models — see
+[RUNTIMES.md](RUNTIMES.md) for the full model/device matrix and the
+launcher↔dashboard sync.
 
 ### The exe runs on CPU although pip freeze shows onnxruntime-gpu
 

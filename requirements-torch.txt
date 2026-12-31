@@ -1,0 +1,12 @@
+# PyTorch runtime for the .pt YOLO models (plate_det_model.pt, chars_best_v26.pt).
+#
+#   pip install -r requirements-torch.txt
+#   # NVIDIA GPU: install the CUDA torch build first
+#   #   pip install torch --index-url https://download.pytorch.org/whl/cu124
+#
+# Then put the weights in models/ (next to the ONNX ones) and pick the .pt entry
+# in Settings -> مدل تشخیص / مدل خواندن. Device: Settings -> «دستگاه مدل‌های PyTorch».
+#
+# On the packaged exe this has to be installed in the build .venv BEFORE
+# build_windows.bat (the .pt support is frozen into PersianALPR.exe).
+ultralytics>=8.3.0

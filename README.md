@@ -387,6 +387,10 @@ Packaged build with no Python on the target PC: run `build_windows.bat` → `dis
 (`PersianALPR.exe` server + `PersianALPRLauncher.exe` window) — see
 **[docs/EXE_WINDOWS.md](docs/EXE_WINDOWS.md)**.
 
+Model format and device (`.pt` on torch cuda/cpu, `.onnx` on onnxruntime
+cpu/cuda/openvino) — dashboard setting + launcher, synced through
+`data/runtime.json` — see **[docs/RUNTIMES.md](docs/RUNTIMES.md)**.
+
 ```powershell
 python scripts/check_gpu.py     # what can this machine actually do?
 .\run.ps1 -Gpu                  # ALPR_PROVIDER=auto for that process, then start

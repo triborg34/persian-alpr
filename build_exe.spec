@@ -50,6 +50,21 @@ def submodules(name: str) -> list:
         return []
 
 
+def _installed(name: str) -> bool:
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec(name) is not None
+    except Exception:                                   # noqa: BLE001
+        return False
+
+
+# .pt (PyTorch) support is frozen only when ultralytics + torch are in the build
+# venv (`pip install -r requirements-torch.txt`). Otherwise the exe stays small
+# (ONNX only) and the .pt catalog entries are marked unavailable.
+HAS_TORCH = _installed("torch") and _installed("ultralytics")
+
+
 def nvidia_dlls() -> list:
     """CUDA/cuDNN DLLs from the nvidia-* wheels, when onnxruntime-gpu[cuda,cudnn] is installed.
 
@@ -89,6 +104,7 @@ hiddenimports = (
     + submodules("engine")
     + submodules("uvicorn")
     + submodules("nrcpy")                               # NRC gate relay client (optional)
+    + (submodules("ultralytics") if HAS_TORCH else [])  # .pt models (optional)
     + [
         "fastapi", "starlette", "pydantic", "multipart", "python_multipart",
         "onnxruntime", "cv2", "numpy", "PIL", "PIL.Image", "PIL.ImageDraw",
@@ -108,11 +124,15 @@ datas += tree(os.path.join(ROOT, "fonts"), "fonts")
 datas += tree(os.path.join(ROOT, "assets"), "assets")
 
 excludes = [
-    "torch", "torchvision", "transformers", "hezar",
+    "transformers", "hezar",
     "matplotlib", "scipy", "pandas", "notebook", "IPython", "pytest",
     "setuptools", "pip", "wheel", "pydoc_data", "lib2to3", "test",
     "tkinter", "arabic_reshaper", "bidi",                    # only the launcher uses these
 ]
+if not HAS_TORCH:
+    excludes += ["torch", "torchvision", "ultralytics"]
+else:
+    print("[build_exe.spec] ultralytics/torch found: freezing .pt model support (big exe)")
 
 a = Analysis(
     [os.path.join(ROOT, "server_main.py")],

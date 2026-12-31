@@ -61,11 +61,12 @@ class VehicleGate:
         threads: int = 0,
         size: int = 640,
         classes: Sequence[int] = tuple(COCO_VEHICLES),
+        provider: str | None = None,
     ):
         self.model_path = model_path
         self.size = size
         self.classes = tuple(classes)
-        self.sess = make_session(model_path, threads)
+        self.sess = make_session(model_path, threads, provider)
         self.in_name = self.sess.get_inputs()[0].name
 
     @property

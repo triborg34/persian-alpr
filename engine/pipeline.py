@@ -117,24 +117,35 @@ class ALPREngine:
         threads: int = 0,
         ocr_model: str = model_registry.DEFAULT_MODEL,
         det_model: str = model_registry.DEFAULT_DETECTOR,
+        provider: str = "auto",
+        torch_device: str = "auto",
     ):
         self.model_dir = model_dir
         self.threads = threads
+        # onnxruntime execution provider (auto/cpu/cuda/openvino) and the device
+        # for the PyTorch (.pt) models: the dashboard settings pick both per family
+        self.provider = (provider or "auto").strip().lower()
+        self.torch_device = (torch_device or "auto").strip().lower()
         self.det_model = det_model if model_registry.detector_available(det_model)[0] else model_registry.DEFAULT_DETECTOR
-        primary, fallback = model_registry.detector_paths(self.det_model)
-        self.detector = PlateDetector(primary, fallback_path=fallback, threads=threads)
+        self.detector = model_registry.detector_build(
+            self.det_model, threads, device=self.torch_device, provider=self.provider
+        )
         self.veh_model = None
         self.vehicles: VehicleGate | None = None
         veh_path = model_registry.vehicle_path()
         if veh_path:
             try:
-                self.vehicles = VehicleGate(veh_path, threads=threads)
+                self.vehicles = VehicleGate(veh_path, threads=threads, provider=self.provider)
                 self.veh_model = model_registry.DEFAULT_VEHICLE
             except Exception as exc:  # pragma: no cover - model optional
                 print(f"[alpr] vehicle gate unavailable: {exc}")
                 self.vehicles = None
-        self.ocr_model = ocr_model if model_registry.preload(ocr_model, model_dir, threads) else model_registry.DEFAULT_MODEL
-        self.reader = model_registry.build(self.ocr_model, model_dir, threads)
+        self.ocr_model = ocr_model if model_registry.preload(
+            ocr_model, model_dir, threads, device=self.torch_device, provider=self.provider
+        ) else model_registry.DEFAULT_MODEL
+        self.reader = model_registry.build(
+            self.ocr_model, model_dir, threads, device=self.torch_device, provider=self.provider
+        )
         self._reader_lock = __import__("threading").Lock()
         self.det_conf = det_conf
         self.ocr_conf = ocr_conf
@@ -150,8 +161,9 @@ class ALPREngine:
             print(f"[alpr] keeping detector {self.det_model}: {why}")
             return False
         try:
-            primary, fallback = model_registry.detector_paths(model_id)
-            detector = PlateDetector(primary, fallback_path=fallback, threads=self.threads)
+            detector = model_registry.detector_build(
+                model_id, self.threads, device=self.torch_device, provider=self.provider
+            )
             detector.detect(np.zeros((480, 640, 3), dtype=np.uint8), self.det_conf)
         except Exception as exc:
             print(f"[alpr] keeping detector {self.det_model}: {exc}")
@@ -166,13 +178,62 @@ class ALPREngine:
             return True
         with self._reader_lock:
             try:
-                reader = model_registry.build(model_id, self.model_dir, self.threads)
+                reader = model_registry.build(
+                    model_id, self.model_dir, self.threads,
+                    device=self.torch_device, provider=self.provider,
+                )
             except Exception as exc:
                 print(f"[alpr] keeping {self.ocr_model}: {exc}")
                 return False
             self.reader = reader
             self.ocr_model = model_id
             return True
+
+    def set_options(self, provider: str | None = None, torch_device: str | None = None) -> bool:
+        """Re-create the sessions on a new provider / torch device, live.
+
+        Device changes need new sessions (an ONNX session is bound to the
+        execution provider it was created with). The working models are kept
+        when the new ones cannot be built.
+        """
+        provider = (provider or self.provider or "auto").strip().lower()
+        torch_device = (torch_device or self.torch_device or "auto").strip().lower()
+        if provider == self.provider and torch_device == self.torch_device:
+            return True
+        old = (self.provider, self.torch_device)
+        self.provider, self.torch_device = provider, torch_device
+        try:
+            detector = model_registry.detector_build(
+                self.det_model, self.threads, device=self.torch_device, provider=self.provider
+            )
+            detector.detect(np.zeros((480, 640, 3), dtype=np.uint8), self.det_conf)
+        except Exception as exc:
+            self.provider, self.torch_device = old
+            print(f"[alpr] keeping runtime {old} - detector failed on the new one: {exc}")
+            return False
+        try:
+            with self._reader_lock:
+                reader = model_registry.build(
+                    self.ocr_model, self.model_dir, self.threads,
+                    device=self.torch_device, provider=self.provider,
+                )
+        except Exception as exc:
+            self.provider, self.torch_device = old
+            print(f"[alpr] keeping runtime {old} - reader failed on the new one: {exc}")
+            return False
+        self.detector = detector
+        with self._reader_lock:
+            self.reader = reader
+        if self.vehicles is not None:
+            try:
+                veh_path = model_registry.vehicle_path()
+                if veh_path:
+                    self.vehicles = VehicleGate(veh_path, threads=self.threads, provider=self.provider)
+            except Exception as exc:  # pragma: no cover - model optional
+                print(f"[alpr] vehicle gate kept on the old provider: {exc}")
+        print(f"[alpr] runtime -> provider={self.provider}, torch_device={self.torch_device} "
+              f"(detector {self.detector.providers}, reader {self.reader.providers})")
+        return True
 
     def _warmup(self) -> None:
         """Build TensorRT engines / CUDA kernels once at startup instead of on
@@ -189,13 +250,15 @@ class ALPREngine:
             pass
 
     def providers(self) -> dict:
-        info = active_providers()
+        info = active_providers(self.provider)
         info["detector"] = self.detector.providers
         info["reader"] = self.reader.providers
         info["vehicle_gate"] = self.vehicles.providers if self.vehicles else []
         info["veh_model"] = self.veh_model
         info["det_model"] = self.det_model
         info["ocr_model"] = self.ocr_model
+        info["ort_provider"] = self.provider
+        info["torch_device"] = self.torch_device
         return info
 
 

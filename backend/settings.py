@@ -99,6 +99,20 @@ SPEC: Dict[str, Dict[str, Any]] = {
         "help": "کادر پلاک را کدام مدل پیدا کند. Platrix YOLOv8 مدل پشتیبان هم دارد؛ "
                 "YOLO11n روی پلاک‌های کوچک دقیق‌تر است و مدل پشتیبان ندارد.",
     },
+    "ort_provider": {
+        "default": "auto", "type": "enum", "options": ["auto", "cpu", "cuda", "openvino"],
+        "label": "پردازنده مدل‌های ONNX (ONNX Runtime)", "group": "detection",
+        "help": "مدل‌های .onnx روی این پردازنده اجرا می‌شوند: auto = CUDA اگر در دسترس باشد، "
+                "وگرنه OpenVINO (اگر نصب باشد)، وگرنه CPU. \"cuda\" روی سیستم بدون کارت گرافیک "
+                "به CPU برمی‌گردد و در لاگ می‌نویسد. مدل‌های .pt از این تنظیم استفاده نمی‌کنند.",
+    },
+    "torch_device": {
+        "default": "auto", "type": "enum", "options": ["auto", "cuda", "cpu"],
+        "label": "دستگاه مدل‌های PyTorch (.pt)", "group": "detection",
+        "help": "برای فایل‌های .pt مثل plate_det_model.pt و chars_best_v26.pt (نیازمند "
+                "ultralytics/torch). auto = CUDA اگر torch کارت گرافیک را ببیند، وگرنه CPU. "
+                "cuda بدون کارت گرافیک به CPU برمی‌گردد.",
+    },
     "service_zone": {
         "default": "national", "type": "enum", "options": ZONE_CHOICES,
         "label": "منطقه سرویس / نوع پلاک", "group": "detection",

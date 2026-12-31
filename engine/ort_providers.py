@@ -111,9 +111,15 @@ def openvino_options() -> dict:
     return opts
 
 
-def provider_chain() -> List[Tuple[str, dict]]:
-    """Return [(provider, options), ...] in preference order, CPU always last."""
-    want = os.environ.get("ALPR_PROVIDER", "auto").strip().lower()
+def provider_chain(want: str | None = None) -> List[Tuple[str, dict]]:
+    """Return [(provider, options), ...] in preference order, CPU always last.
+
+    ``want`` overrides the ``ALPR_PROVIDER`` environment variable: the dashboard
+    setting (`ort_provider`) calls this per model family, so the ONNX models can
+    run on CUDA while they were started with a different env value.
+    """
+    want = (want if want is not None else os.environ.get("ALPR_PROVIDER", "auto")).strip().lower()
+    want = {"ov": "openvino", "intel": "openvino", "openvino-gpu": "openvino"}.get(want, want)
     want = {"ov": "openvino", "intel": "openvino", "openvino-gpu": "openvino"}.get(want, want)
     if want == "cpu":
         return [("CPUExecutionProvider", {})]
@@ -192,9 +198,9 @@ def preload_gpu_dlls() -> None:
         print(f"[alpr] preload_dlls skipped: {str(exc)[:160]}")
 
 
-def make_session(model_path: str, threads: int = 0) -> ort.InferenceSession:
+def make_session(model_path: str, threads: int = 0, provider: str | None = None) -> ort.InferenceSession:
     """Create an InferenceSession using the best available provider."""
-    chain = provider_chain()
+    chain = provider_chain(provider)
     if chain and ("CUDA" in chain[0][0] or "Tensorrt" in chain[0][0]):
         preload_gpu_dlls()
     providers = [p for p, _ in chain]
@@ -203,7 +209,7 @@ def make_session(model_path: str, threads: int = 0) -> ort.InferenceSession:
     # used to) therefore made every TensorRT/CUDA build fall silently back to CPU.
     provider_options = [dict(o) for _, o in chain]
 
-    key = f"{model_path}|{threads}|{','.join(providers)}"
+    key = f"{model_path}|{threads}|{','.join(providers)}|{','.join(sorted(k for p in provider_options for k in p))}"
     if key in _cached:
         return _cached[key]
 
@@ -235,14 +241,14 @@ def make_session(model_path: str, threads: int = 0) -> ort.InferenceSession:
     return sess
 
 
-def active_providers() -> dict:
+def active_providers(want: str | None = None) -> dict:
     """Small status blob for /api/health."""
-    chain = provider_chain()
+    chain = provider_chain(want) if want is not None else provider_chain()
     sessions = {}
     for key, sess in _cached.items():
         sessions[os.path.basename(key.split("|")[0])] = sess.get_providers()
     return {
-        "requested": os.environ.get("ALPR_PROVIDER", "auto"),
+        "requested": want if want is not None else os.environ.get("ALPR_PROVIDER", "auto"),
         "available": ort.get_available_providers(),
         "chain": [p for p, _ in chain],
         "sessions": sessions,

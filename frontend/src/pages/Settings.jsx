@@ -5,6 +5,8 @@ import BackupCard from '../components/BackupCard.jsx'
 const ORDER = [
   'det_model',
   'ocr_model',
+  'ort_provider',
+  'torch_device',
   'service_zone',
   'zone_auto',
   'det_conf',

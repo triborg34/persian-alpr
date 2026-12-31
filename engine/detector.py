@@ -81,16 +81,17 @@ class PlateDetector:
         fallback_path: str | None = None,
         size: int = 640,
         threads: int = 0,
+        provider: str | None = None,
     ):
         self.size = size
         self.primary_path = model_path
         self.fallback_path = fallback_path
-        self.sess = make_session(model_path, threads)
+        self.sess = make_session(model_path, threads, provider)
         self.in_name = self.sess.get_inputs()[0].name
         self.fallback = None
         if fallback_path:
             try:
-                self.fallback = make_session(fallback_path, threads)
+                self.fallback = make_session(fallback_path, threads, provider)
                 self.fb_name = self.fallback.get_inputs()[0].name
             except Exception:
                 self.fallback = None

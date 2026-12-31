@@ -65,6 +65,7 @@ if errorlevel 1 (
 echo [5/7] building the server executable ...
 rem  show which onnxruntime is frozen into the exe: the GPU one must be in .venv
 "%PY%" -c "import onnxruntime as o; print('    onnxruntime', o.__version__, '->', ', '.join(o.get_available_providers()))"
+"%PY%" -c "import importlib.util as u; print('    .pt (torch/ultralytics):', 'yes' if (u.find_spec('torch') and u.find_spec('ultralytics')) else 'no - pip install -r requirements-torch.txt')"
 "%PY%" -m PyInstaller --noconfirm --clean build_exe.spec
 if errorlevel 1 goto :failed
 

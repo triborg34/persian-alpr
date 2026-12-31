@@ -35,7 +35,8 @@ from tkinter import messagebox, ttk  # noqa: E402
 import launcher_core as core  # noqa: E402
 
 HOSTS = ("127.0.0.1", "0.0.0.0")
-PROVIDERS = ("auto", "cpu", "cuda", "tensorrt", "openvino")
+PROVIDERS = core.PROVIDERS          # onnxruntime EP: auto / cpu / cuda / openvino
+TORCH_DEVICES = core.TORCH_DEVICES  # device for the .pt (PyTorch) models
 COLORS = {
     "idle": "#6b7280",
     "starting": "#d97706",
@@ -66,6 +67,7 @@ class LauncherApp:
         self.port_var = tk.StringVar(value=str(self.settings.get("port", 8088)))
         self.host_var = tk.StringVar(value=str(self.settings.get("host", "127.0.0.1")))
         self.provider_var = tk.StringVar(value=str(self.settings.get("provider", "auto")))
+        self.torch_device_var = tk.StringVar(value=str(self.settings.get("torch_device", "auto")))
         self.browser_var = tk.BooleanVar(value=bool(self.settings.get("open_browser", True)))
         self.auto_start_var = tk.BooleanVar(value=bool(self.settings.get("auto_start", False)))
         self.status_var = tk.StringVar(value="Ready")
@@ -102,9 +104,13 @@ class LauncherApp:
         self.host_box.grid(row=0, column=3, sticky="w")
         self.host_var.trace_add("write", lambda *_: self._refresh_url())
 
-        ttk.Label(form, text="Compute").grid(row=0, column=4, sticky="w", padx=(16, 6))
-        ttk.Combobox(form, values=PROVIDERS, textvariable=self.provider_var, width=10,
+        ttk.Label(form, text="ONNX").grid(row=0, column=4, sticky="w", padx=(16, 6))
+        ttk.Combobox(form, values=PROVIDERS, textvariable=self.provider_var, width=9,
                      state="readonly").grid(row=0, column=5, sticky="w")
+
+        ttk.Label(form, text="Torch").grid(row=0, column=6, sticky="w", padx=(14, 6))
+        ttk.Combobox(form, values=TORCH_DEVICES, textvariable=self.torch_device_var, width=7,
+                     state="readonly").grid(row=0, column=7, sticky="w")
 
         ttk.Checkbutton(form, text="Open the browser when the server is ready",
                         variable=self.browser_var).grid(
@@ -247,6 +253,7 @@ class LauncherApp:
         settings.update(
             host=self.host_var.get() or "127.0.0.1",
             provider=self.provider_var.get() or "auto",
+            torch_device=self.torch_device_var.get() or "auto",
             open_browser=bool(self.browser_var.get()),
             auto_start=bool(self.auto_start_var.get()),
         )
@@ -260,7 +267,8 @@ class LauncherApp:
         parts = [
             f"port {self.settings['port']}",
             f"host {self.settings['host']}",
-            f"compute {self.settings['provider']}",
+            f"onnx {self.settings['provider']}",
+            f"torch {self.settings.get('torch_device', 'auto')}",
             "auto start on" if self.settings["auto_start"] else "auto start off",
             "browser on open" if self.settings["open_browser"] else "browser manual",
         ]
@@ -282,6 +290,7 @@ class LauncherApp:
             return
         host = self.host_var.get() or "127.0.0.1"
         provider = self.provider_var.get() or "auto"
+        torch_device = self.torch_device_var.get() or "auto"
 
         if not core.port_is_free(host, port):
             self.set_status("error", f"Port {port} is already used")
@@ -315,7 +324,9 @@ class LauncherApp:
                 return
 
         cmd, cwd = core.server_command(self.server_exe, python, host, port, provider)
-        env = core.server_environment(provider)
+        env = core.server_environment(provider, torch_device=torch_device)
+        # the dashboard reads the same file, so both windows agree on the device
+        core.write_runtime_config(provider, torch_device)
         self.stopping.clear()
         self.server = core.ServerRunner(
             cmd=cmd, cwd=cwd, env=env, on_line=self.log, on_exit=self._on_exit
@@ -336,7 +347,7 @@ class LauncherApp:
         self.set_status("starting", "Starting the server ...")
         how = str(self.server_exe) if self.server_exe is not None else "uvicorn (project python)"
         self.log(f"$ {' '.join(cmd)}")
-        self.log(f"starting {how} on {self._url()} (compute: {provider})")
+        self.log(f"starting {how} on {self._url()} (onnx: {provider}, torch: {torch_device})")
         threading.Thread(
             target=self._await_health, args=(self._url(),), name="health", daemon=True
         ).start()

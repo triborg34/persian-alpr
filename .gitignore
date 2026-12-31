@@ -52,3 +52,4 @@ build/
 .venv-build/
 Persian-ALPR-Launcher
 Persian-ALPR-Launcher.exe
+data/runtime.json

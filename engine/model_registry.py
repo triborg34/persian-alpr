@@ -79,6 +79,18 @@ CATALOG: List[Dict[str, Any]] = [
         "recommended": False,
     },
     {
+        "id": "chars_v26_pt",
+        "label": "CharsV26 — آشکارساز کاراکتر، PyTorch (.pt)",
+        "kind": "chars_pt",
+        "runtime": "torch",
+        "repo": "chars_best_v26.pt (محلی)",
+        "file": "chars_best_v26.pt",
+        "size_mb": 40,
+        "speed_ms": "20-60 روی GPU",
+        "note": "همان CharsV26 با وزن .pt؛ روی torch اجرا می‌شود (نیازمند ultralytics). دستگاه از «دستگاه مدل‌های PyTorch» انتخاب می‌شود.",
+        "recommended": False,
+    },
+    {
         "id": "hezar_plate",
         "label": "Hezar CRNN پلاک فارسی v2 — PyTorch",
         "kind": "hezar",
@@ -130,6 +142,17 @@ DETECTOR_CATALOG: List[Dict[str, Any]] = [
         "note": "YOLO11n تک‌کلاسه؛ جعبه‌های دقیق‌تر روی پلاک‌های کوچک. مدل پشتیبان ندارد.",
         "recommended": False,
     },
+    {
+        "id": "yolo11_plate_pt",
+        "label": "YOLO11n — پلاک، PyTorch (.pt)",
+        "kind": "torch",
+        "runtime": "torch",
+        "repo": "plate_det_model.pt (محلی)",
+        "file": "plate_det_model.pt",
+        "size_mb": 11,
+        "note": "همان detector با وزن .pt؛ روی torch و CUDA/CPU اجرا می‌شود (نیازمند ultralytics).",
+        "recommended": False,
+    },
 ]
 _DET_BY_ID = {m["id"]: m for m in DETECTOR_CATALOG}
 DEFAULT_DETECTOR = "platrix_yolo8"
@@ -176,6 +199,18 @@ def available(model_id: str) -> tuple[bool, str]:
         if not os.path.exists(labels):
             return False, "chars_v26.labels.json در models/ نیست"
         return True, ""
+    if m["kind"] == "chars_pt":
+        from .torch_models import ultralytics_available
+
+        if not ultralytics_available():
+            return False, "ultralytics/torch نصب نیست (pip install -r requirements-torch.txt)"
+        path = os.path.join(os.path.abspath(_models_dir()), m.get("file") or "")
+        if not (os.path.exists(path) and os.path.getsize(path) > 1024):
+            return False, f"فایل {m.get('file')} در models/ نیست"
+        labels = os.path.join(os.path.dirname(path), "chars_v26.labels.json")
+        if not os.path.exists(labels):
+            return False, "chars_v26.labels.json در models/ نیست"
+        return True, ""
 
     from .hezar_reader import hezar_available
 
@@ -192,6 +227,9 @@ def source_of(model_id: str) -> str:
     m = _BY_ID.get(model_id) or {}
     if m.get("kind") == "chars":
         return "local" if packed(model_id) else "missing"
+    if m.get("kind") == "chars_pt":
+        path = os.path.join(os.path.abspath(_models_dir()), m.get("file") or "")
+        return "local" if (os.path.exists(path) and os.path.getsize(path) > 1024) else "missing"
     if m.get("kind") != "hezar":
         return "bundled"
     return "local" if local_path(model_id) else "hub"
@@ -209,8 +247,13 @@ def detector_available(model_id: str) -> tuple[bool, str]:
     m = _DET_BY_ID.get(model_id)
     if not m:
         return False, "مدل تشخیص ناشناخته"
+    if m.get("kind") == "torch":
+        from .torch_models import ultralytics_available
+
+        if not ultralytics_available():
+            return False, "ultralytics/torch نصب نیست (pip install -r requirements-torch.txt)"
     p = os.path.join(os.path.abspath(_models_dir()), m["file"])
-    if not os.path.exists(p):
+    if not os.path.exists(p) or os.path.getsize(p) < 1024:
         return False, f"فایل {m['file']} در models/ نیست"
     return True, ""
 
@@ -250,7 +293,7 @@ def vehicle_catalog() -> List[Dict[str, Any]]:
 
 
 def detector_paths(model_id: str) -> tuple[str, Optional[str]]:
-    """(primary, fallback) ONNX paths for a detector id; falls back to the default."""
+    """(primary, fallback) model paths for a detector id; falls back to the default."""
     m = _DET_BY_ID.get(model_id) or _DET_BY_ID[DEFAULT_DETECTOR]
     root = os.path.abspath(_models_dir())
     primary = os.path.join(root, m["file"])
@@ -277,18 +320,25 @@ def catalog() -> List[Dict[str, Any]]:
     return out
 
 
-def build(model_id: str, model_dir: str, threads: int = 0):
-    """Return a cached reader instance for `model_id`."""
+def build(model_id: str, model_dir: str, threads: int = 0, device: str | None = None,
+          provider: str | None = None):
+    """Return a cached reader instance for `model_id`.
+
+    device   : "auto" | "cuda" | "cpu" — torch models (.pt / hezar)
+    provider : "auto" | "cpu" | "cuda" | "openvino" — onnxruntime models
+    """
     model_id = model_id if model_id in _BY_ID else DEFAULT_MODEL
+    key = (model_id, device or "auto", provider or "auto")
     with _LOCK:
-        if model_id in _CACHE:
-            return _CACHE[model_id]
+        if key in _CACHE:
+            return _CACHE[key]
 
         m = _BY_ID[model_id]
         if m["kind"] == "onnx":
             from .reader import PlateReader
 
-            reader = PlateReader(f"{model_dir}/ocr_crnn.onnx", f"{model_dir}/ocr_crnn.labels.json", threads)
+            reader = PlateReader(f"{model_dir}/ocr_crnn.onnx", f"{model_dir}/ocr_crnn.labels.json",
+                                 threads, provider=provider)
         elif m["kind"] == "chars":
             from .chars_reader import CharsPlateReader
 
@@ -296,22 +346,45 @@ def build(model_id: str, model_dir: str, threads: int = 0):
             if not path:
                 raise FileNotFoundError(f"{m.get('file')} is missing from {model_dir}")
             labels = os.path.join(os.path.dirname(path), "chars_v26.labels.json")
-            reader = CharsPlateReader(path, labels, threads)
+            reader = CharsPlateReader(path, labels, threads, provider=provider)
+        elif m["kind"] == "chars_pt":
+            from .torch_models import TorchCharsReader
+
+            path = os.path.join(os.path.abspath(_models_dir()), m.get("file") or "")
+            if not (os.path.exists(path) and os.path.getsize(path) > 1024):
+                raise FileNotFoundError(f"{m.get('file')} is missing from {_models_dir()}")
+            labels = os.path.join(os.path.dirname(path), "chars_v26.labels.json")
+            reader = TorchCharsReader(path, labels, device=device or "auto")
         else:
             from .hezar_reader import HezarPlateReader
 
             local = local_path(model_id)
             reader = HezarPlateReader(m["repo"], local_dir=local)
-        _CACHE[model_id] = reader
-        print(f"[alpr] ocr model = {model_id} ({m['repo']})")
+        _CACHE[key] = reader
+        print(f"[alpr] ocr model = {model_id} ({m['repo']}) on {getattr(reader, 'providers', ['?'])}")
         return reader
 
 
-def preload(model_id: str, model_dir: str, threads: int = 0) -> bool:
+def preload(model_id: str, model_dir: str, threads: int = 0, device: str | None = None,
+            provider: str | None = None) -> bool:
     """Try to build a reader without raising (used when settings change)."""
     try:
-        build(model_id, model_dir, threads)
+        build(model_id, model_dir, threads, device=device, provider=provider)
         return True
     except Exception as exc:  # pragma: no cover - depends on local install
         print(f"[alpr] cannot load ocr model {model_id}: {exc}")
         return False
+
+
+def detector_build(model_id: str, threads: int = 0, device: str | None = None,
+                   provider: str | None = None):
+    """Build the plate detector for `model_id`: ONNX on onnxruntime or .pt on torch."""
+    m = _DET_BY_ID.get(model_id) or _DET_BY_ID[DEFAULT_DETECTOR]
+    primary, fallback = detector_paths(m["id"])
+    if m.get("kind") == "torch":
+        from .torch_models import TorchPlateDetector
+
+        return TorchPlateDetector(primary, device=device or "auto", threads=threads)
+    from .detector import PlateDetector
+
+    return PlateDetector(primary, fallback_path=fallback, threads=threads, provider=provider)

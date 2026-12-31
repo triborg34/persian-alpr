@@ -23,9 +23,14 @@ DEFAULTS = {
     "port": 8088,
     "host": "127.0.0.1",
     "provider": "auto",
+    "torch_device": "auto",
     "open_browser": True,
     "auto_start": False,
 }
+
+# onnxruntime execution provider (ONNX models) and the device for the .pt models
+PROVIDERS = ("auto", "cpu", "cuda", "openvino")
+TORCH_DEVICES = ("auto", "cuda", "cpu")
 
 
 # ------------------------------------------------------------------- folders
@@ -45,6 +50,30 @@ def bundle_root() -> Path:
 
 def settings_path() -> Path:
     return runtime_root() / "data" / "launcher.json"
+
+
+def runtime_config_path() -> Path:
+    """data/runtime.json - shared with the dashboard so both show the same choice."""
+    return runtime_root() / "data" / "runtime.json"
+
+
+def write_runtime_config(provider: str, torch_device: str) -> None:
+    """Persist the launcher choice where the server reads it (ALSO read by the dashboard)."""
+    data: dict = {}
+    try:
+        data = json.loads(runtime_config_path().read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        pass
+    data["ort_provider"] = provider if provider in PROVIDERS else "auto"
+    data["torch_device"] = torch_device if torch_device in TORCH_DEVICES else "auto"
+    try:
+        path = runtime_config_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def load_settings() -> dict:
@@ -121,8 +150,7 @@ def port_is_free(host: str, port: int) -> bool:
 
 
 # ------------------------------------------------------------------- run env
-def server_environment(provider: str, base: dict | None = None) -> dict:
-    """Environment for the server: offline, data next to the program, provider set."""
+def _base_environment(provider: str, base: dict | None = None) -> dict:
     env = dict(base or os.environ)
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
@@ -132,6 +160,15 @@ def server_environment(provider: str, base: dict | None = None) -> dict:
         env["ALPR_PROVIDER"] = provider
     else:
         env.pop("ALPR_PROVIDER", None)
+    env.pop("ALPR_TORCH_DEVICE", None)
+    return env
+
+
+def server_environment(provider: str, base: dict | None = None, torch_device: str = "auto") -> dict:
+    """Environment for the server: offline, data next to the program, provider set."""
+    env = _base_environment(provider, base)
+    if torch_device and torch_device != "auto":
+        env["ALPR_TORCH_DEVICE"] = torch_device
     return env
 
 

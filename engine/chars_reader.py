@@ -71,10 +71,11 @@ class CharsPlateReader:
 
     kind = "chars"
 
-    def __init__(self, model_path: str, labels_path: str, threads: int = 0, size: int = 0):
+    def __init__(self, model_path: str, labels_path: str, threads: int = 0, size: int = 0,
+                 provider: str | None = None):
         self.model_path = model_path
         self.size = int(size) if size else SIZES[0]
-        self.sess = make_session(model_path, threads)
+        self.sess = make_session(model_path, threads, provider)
         self.in_name = self.sess.get_inputs()[0].name
         with open(labels_path, encoding="utf-8") as f:
             self.labels: List[str] = json.load(f)

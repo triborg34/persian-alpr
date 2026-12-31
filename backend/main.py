@@ -109,12 +109,20 @@ def _arm_force_exit() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global engine, manager
+    from engine import runtime_config
+
+    current = settings_store.get()
+    provider = runtime_config.resolve_provider(current.get("ort_provider"))
+    torch_device = runtime_config.resolve_torch_device(current.get("torch_device"))
+    print(f"[alpr] runtime: ort_provider={provider}, torch_device={torch_device}")
     engine = ALPREngine(
         MODELS,
         det_conf=float(os.environ.get("ALPR_DET_CONF", "0.35")),
         ocr_conf=float(os.environ.get("ALPR_OCR_CONF", "0.45")),
-        ocr_model=settings_store.get().get("ocr_model"),
-        det_model=settings_store.get().get("det_model"),
+        ocr_model=current.get("ocr_model"),
+        det_model=current.get("det_model"),
+        provider=provider,
+        torch_device=torch_device,
     )
     manager = CameraManager(engine)
     manager.start_all_enabled()
@@ -438,6 +446,8 @@ class SettingsPatch(BaseModel):
     service_zone: str | None = None
     ocr_model: str | None = None
     det_model: str | None = None
+    ort_provider: str | None = None
+    torch_device: str | None = None
     det_conf: float | None = None
     ocr_conf: float | None = None
     min_plate_px: int | None = None
@@ -519,6 +529,24 @@ def put_settings(patch: SettingsPatch) -> dict:
         if not engine.set_det_model(data["det_model"]):
             raise HTTPException(500, "بارگذاری مدل تشخیص جدید ناموفق بود؛ مدل قبلی فعال ماند")
         model_note = f"{data['det_model']} → {engine.providers().get('detector')}"
+
+    # provider / torch device: re-create the sessions live and keep data/runtime.json
+    # (the launcher window reads that file, so both windows show the same state)
+    if "ort_provider" in data or "torch_device" in data:
+        from engine import runtime_config
+
+        merged = {**settings_store.get(), **data}
+        provider = runtime_config.resolve_provider(merged.get("ort_provider"))
+        torch_device = runtime_config.resolve_torch_device(merged.get("torch_device"))
+        if engine is not None and not engine.set_options(provider=provider, torch_device=torch_device):
+            raise HTTPException(500, "اجرای مدل روی پردازنده جدید ناموفق بود؛ تنظیم قبلی فعال ماند")
+        runtime_config.write_runtime_file(
+            provider=merged.get("ort_provider"), torch_device=merged.get("torch_device")
+        )
+        if engine is not None:
+            info = engine.providers()
+            model_note = (f"provider={info.get('ort_provider')} | detector {info.get('detector')} "
+                          f"| reader {info.get('reader')}")
 
     updated = settings_store.update(data)
     bus.publish({"type": "settings", "data": updated})
