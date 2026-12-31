@@ -39,7 +39,7 @@ samples/freezone/
 
 # fetched PyTorch/Hezar OCR models (scripts/fetch_hezar.py)
 models/hezar/
-
+models/
 # offline bundle built by scripts/make_offline_bundle.py (big binaries, not source)
 wheels/
 # launcher state / crash log
