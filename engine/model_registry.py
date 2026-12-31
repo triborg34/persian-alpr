@@ -213,6 +213,11 @@ def available(model_id: str) -> tuple[bool, str]:
     m = _BY_ID.get(model_id)
     if not m:
         return False, "مدل ناشناخته"
+    if m["kind"] in ("onnx", "chars"):
+        from .ort_providers import onnxruntime_available
+
+        if not onnxruntime_available():
+            return False, "onnxruntime نصب نیست — pip install -r requirements.txt"
     if m["kind"] == "onnx":
         return True, ""
     if m["kind"] == "chars":
@@ -287,6 +292,11 @@ def detector_available(model_id: str) -> tuple[bool, str]:
     m = _DET_BY_ID.get(model_id)
     if not m:
         return False, "مدل تشخیص ناشناخته"
+    if m.get("kind") in ("onnx", None):
+        from .ort_providers import onnxruntime_available
+
+        if not onnxruntime_available():
+            return False, "onnxruntime نصب نیست — pip install -r requirements.txt"
     if m.get("kind") == "torch":
         from .torch_models import ultralytics_available
 

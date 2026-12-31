@@ -84,7 +84,8 @@ def _diagnose() -> int:
             print("[note] no CUDA EP in this build - the exe carries the onnxruntime wheel that")
             print("       was installed in .venv when build_windows.bat ran (onnxruntime-gpu needed)")
     except Exception:                                 # noqa: BLE001
-        pass
+        print("[hint] onnxruntime is not in this build - rebuild it after "
+              "pip install -r requirements.txt in the build .venv")
 
     models = Path(os.environ.get("ALPR_MODELS") or (root / "models"))
     if not models.is_dir():

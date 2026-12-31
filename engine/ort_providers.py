@@ -36,9 +36,26 @@ from __future__ import annotations
 import os
 from typing import Any, List, Tuple
 
-import onnxruntime as ort
+try:                                    # the .pt / OpenVINO-IR models work without it
+    import onnxruntime as ort
+except ImportError:                    # reported where a session is built
+    ort = None                         # type: ignore[assignment]
 
 _cached: dict[str, Any] = {}
+
+ONNXRUNTIME_HINT = (
+    "onnxruntime نصب نیست — ONNX models need it: "
+    "pip install -r requirements.txt  (or base windows: .venv\\Scripts\\python -m pip install -r requirements.txt)"
+)
+
+
+def onnxruntime_available() -> bool:
+    return ort is not None
+
+
+def _need_ort() -> None:
+    if ort is None:
+        raise RuntimeError(ONNXRUNTIME_HINT)
 
 
 def _trt_cache_dir() -> str:
@@ -124,7 +141,7 @@ def provider_chain(want: str | None = None) -> List[Tuple[str, dict]]:
     if want == "cpu":
         return [("CPUExecutionProvider", {})]
 
-    avail = set(ort.get_available_providers())
+    avail = set(ort.get_available_providers()) if ort is not None else set()
     chain: List[Tuple[str, dict]] = []
 
     import platform
@@ -189,6 +206,8 @@ def preload_gpu_dlls() -> None:
     _dlls_loaded = True
     if not _flag("ALPR_PRELOAD_DLLS", "1"):
         return
+    if ort is None:
+        return
     fn = getattr(ort, "preload_dlls", None)
     if not callable(fn):
         return
@@ -198,8 +217,9 @@ def preload_gpu_dlls() -> None:
         print(f"[alpr] preload_dlls skipped: {str(exc)[:160]}")
 
 
-def make_session(model_path: str, threads: int = 0, provider: str | None = None) -> ort.InferenceSession:
+def make_session(model_path: str, threads: int = 0, provider: str | None = None):
     """Create an InferenceSession using the best available provider."""
+    _need_ort()
     chain = provider_chain(provider)
     if chain and ("CUDA" in chain[0][0] or "Tensorrt" in chain[0][0]):
         preload_gpu_dlls()
@@ -249,7 +269,8 @@ def active_providers(want: str | None = None) -> dict:
         sessions[os.path.basename(key.split("|")[0])] = sess.get_providers()
     return {
         "requested": want if want is not None else os.environ.get("ALPR_PROVIDER", "auto"),
-        "available": ort.get_available_providers(),
+        "onnxruntime": ort is not None,
+        "available": ort.get_available_providers() if ort is not None else [],
         "chain": [p for p, _ in chain],
         "sessions": sessions,
         # gpu_chain is true as soon as the *chain* has a GPU EP, even before a
@@ -258,7 +279,7 @@ def active_providers(want: str | None = None) -> dict:
         "gpu": any("TensorRT" in p or "CUDA" in p for ps in sessions.values() for p in ps),
         "openvino": any(OPENVINO in p for ps in sessions.values() for p in ps),
         "openvino_device": os.environ.get("ALPR_OV_DEVICE", "CPU"),
-        "ort_version": ort.__version__,
+        "ort_version": getattr(ort, "__version__", "") if ort is not None else "",
     }
 
 

@@ -127,6 +127,7 @@ every start. A GPU box still prefers TensorRT/CUDA: `auto` tries TensorRT, CUDA,
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| `ModuleNotFoundError: No module named 'onnxruntime'` | the wheel is not installed in the Python you are running — often after `pip uninstall onnxruntime` to try OpenVINO, or because the install failed | `pip install -r requirements.txt` (the same interpreter: `.venv\Scripts\python -m pip ...`); for the OpenVINO EP it is `pip install -r requirements-openvino.txt` — that wheel also provides the `onnxruntime` module. On Python 3.14 there is no OpenVINO wheel: use 3.13 or the CPU EP |
 | `DLL load failed while importing onnxruntime_pybind11_state` | CUDA/cuDNN `bin` folders not on PATH | add them (step b), open a **new** shell |
 | providers list CUDA but every session runs on CPU | `onnxruntime` (CPU) also installed, or cuDNN/cuBLAS DLLs not loadable | `pip uninstall -y onnxruntime onnxruntime-gpu` then `pip install "onnxruntime-gpu[cuda,cudnn]"`; `make_session()` now prints which EP failed and why |
 | `scripts/trt_build.py` says "missing: models\plate_yolo.onnx" | weights not fetched | `python scripts/fetch_models.py` |

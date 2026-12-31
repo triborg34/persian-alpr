@@ -115,6 +115,20 @@ if "%SHIP_OPENVINO%"=="1" (
     "%PY%" -m pip install -q -r requirements.txt
 )
 
+rem  make sure the runtime step really left a working onnxruntime behind
+"%PY%" -c "import onnxruntime" 2>nul
+if errorlevel 1 (
+    echo     onnxruntime is missing after the runtime step - installing requirements.txt ...
+    "%PY%" -m pip install -q -r requirements.txt
+)
+"%PY%" -c "import onnxruntime" 2>nul
+if errorlevel 1 (
+    echo ERROR: onnxruntime does not import in .venv.
+    echo        Fix it with:  .venv\Scripts\python -m pip install -r requirements.txt
+    echo        ^(on Python 3.14+ the OpenVINO EP has no wheel - use Python 3.13^)
+    goto :failed
+)
+
 echo [4/8] checking the ONNX model weights ...
 "%PY%" -c "import os,sys; sys.exit(0 if all(os.path.isfile(os.path.join('models', f)) for f in ('plate_yolo.onnx','ocr_crnn.onnx')) else 1)"
 if errorlevel 1 call :fetch_models

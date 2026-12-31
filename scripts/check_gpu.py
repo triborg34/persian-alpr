@@ -73,7 +73,19 @@ def openvino_info() -> dict:
 
 
 def main() -> int:
-    import onnxruntime as ort
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        hr("system")
+        print(f"python     : {sys.version.split()[0]}  ({sys.executable})")
+        print("onnxruntime: NOT INSTALLED in this Python")
+        print()
+        print("Install it and run again:")
+        print("  .venv\\Scripts\\python -m pip install -r requirements.txt   (Windows venv)")
+        print("  python -m pip install -r requirements.txt                   (this Python)")
+        print("If you uninstalled onnxruntime for OpenVINO: "
+              "pip uninstall -y onnxruntime && pip install -r requirements-openvino.txt")
+        return 2
 
     hr("system")
     print(f"OS        : {platform.system()} {platform.release()} ({platform.machine()})")
