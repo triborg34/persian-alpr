@@ -93,6 +93,22 @@ no torch GPU needed for inference on the Intel box). The device for these follow
 [alpr] chars reader chars_best_v26_openvino_model on intel:cpu (openvino IR)
 ```
 
+**Selecting OpenVINO anywhere switches to these files.** When the runtime resolves
+to `openvino` — the launcher's **ONNX** list = `openvino`, `--provider openvino`,
+or the dashboard `ort_provider = openvino` — and an ONNX model is selected in
+Settings, the engine swaps in the OpenVINO IR twins (`yolo11_plate_ov`,
+`chars_v26_ov`) as long as the folders and `ultralytics` + `openvino` are
+installed:
+
+```
+[alpr] provider=openvino -> models yolo11_plate_ov / chars_v26_ov
+```
+
+If the folders are not there it simply stays on the ONNX model with the OpenVINO
+EP. Models you picked explicitly (`.pt`, `chars_v26`, …) are never swapped. Switch
+the provider back to `auto`/`cpu`/`cuda` and the dashboard's own model choice
+applies again.
+
 ## 2. The ONNX models (ONNX Runtime)
 
 ONNX models run on ONNX Runtime; `ort_provider` picks the execution provider:

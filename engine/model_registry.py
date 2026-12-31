@@ -200,6 +200,28 @@ _CACHE: Dict[str, Any] = {}
 _LOCK = threading.Lock()
 
 
+OV_DETECTOR = "yolo11_plate_ov"
+OV_READER = "chars_v26_ov"
+
+
+def prefer_ov_models(det_model: str | None, ocr_model: str | None) -> tuple[str | None, str | None]:
+    """When the runtime is OpenVINO, use the *_openvino_model exports if they are installed.
+
+    Called when the provider is ``openvino`` (launcher ONNX list or the dashboard
+    setting): an ONNX model chosen in Settings is swapped for its OpenVINO-IR
+    twin, so selecting OpenVINO in the launcher really runs the OpenVINO files.
+    If the folders or ultralytics/openvino are missing nothing changes.
+    """
+    det, ocr = det_model, ocr_model
+    onnx_detectors = {"platrix_yolo8", "yolo11_plate", DEFAULT_DETECTOR}
+    onnx_readers = {"platrix", "chars_v26", DEFAULT_MODEL}
+    if (det_model in onnx_detectors or not det_model) and detector_available(OV_DETECTOR)[0]:
+        det = OV_DETECTOR
+    if (ocr_model in onnx_readers or not ocr_model) and available(OV_READER)[0]:
+        ocr = OV_READER
+    return det, ocr
+
+
 def model_ids() -> List[str]:
     return [m["id"] for m in CATALOG]
 

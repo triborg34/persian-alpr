@@ -114,13 +114,21 @@ async def lifespan(app: FastAPI):
     current = settings_store.get()
     provider = runtime_config.resolve_provider(current.get("ort_provider"))
     torch_device = runtime_config.resolve_torch_device(current.get("torch_device"))
+    det_model = current.get("det_model")
+    ocr_model = current.get("ocr_model")
+    if provider == "openvino":
+        # OpenVINO chosen: run the *_openvino_model exports when they are installed
+        from engine import model_registry
+
+        det_model, ocr_model = model_registry.prefer_ov_models(det_model, ocr_model)
+        print(f"[alpr] provider=openvino -> models {det_model} / {ocr_model}")
     print(f"[alpr] runtime: ort_provider={provider}, torch_device={torch_device}")
     engine = ALPREngine(
         MODELS,
         det_conf=float(os.environ.get("ALPR_DET_CONF", "0.35")),
         ocr_conf=float(os.environ.get("ALPR_OCR_CONF", "0.45")),
-        ocr_model=current.get("ocr_model"),
-        det_model=current.get("det_model"),
+        ocr_model=ocr_model,
+        det_model=det_model,
         provider=provider,
         torch_device=torch_device,
     )
@@ -540,6 +548,17 @@ def put_settings(patch: SettingsPatch) -> dict:
         torch_device = runtime_config.resolve_torch_device(merged.get("torch_device"))
         if engine is not None and not engine.set_options(provider=provider, torch_device=torch_device):
             raise HTTPException(500, "اجرای مدل روی پردازنده جدید ناموفق بود؛ تنظیم قبلی فعال ماند")
+        if engine is not None:
+            # OpenVINO -> the *_openvino_model exports; anything else -> the chosen models
+            from engine import model_registry
+
+            want_det, want_ocr = merged.get("det_model"), merged.get("ocr_model")
+            if provider == "openvino":
+                want_det, want_ocr = model_registry.prefer_ov_models(want_det, want_ocr)
+            if want_det and want_det != engine.det_model:
+                engine.set_det_model(want_det)
+            if want_ocr and want_ocr != engine.ocr_model:
+                engine.set_ocr_model(want_ocr)
         runtime_config.write_runtime_file(
             provider=merged.get("ort_provider"), torch_device=merged.get("torch_device")
         )
