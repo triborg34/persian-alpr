@@ -59,10 +59,39 @@ def _installed(name: str) -> bool:
         return False
 
 
-# .pt (PyTorch) support is frozen only when ultralytics + torch are in the build
-# venv (`pip install -r requirements-torch.txt`). Otherwise the exe stays small
-# (ONNX only) and the .pt catalog entries are marked unavailable.
-HAS_TORCH = _installed("torch") and _installed("ultralytics")
+# Which optional runtimes to freeze. build_windows.bat asks and exports ALPR_SHIP
+# ("onnx" | "onnx,torch" | "onnx,openvino" | "onnx,torch,openvino"); running
+# PyInstaller by hand auto-detects instead.
+#
+#   onnx      always: onnxruntime (CPU) or onnxruntime-openvino / onnxruntime-gpu
+#             whichever wheel is installed in the build venv is the one frozen
+#   torch     .pt models (ultralytics + torch) - makes the folder several GB
+#   openvino  the OpenVINO EP; onnxruntime-openvino already replaces onnxruntime
+SHIP = os.environ.get("ALPR_SHIP", "").strip().lower()
+if SHIP:
+    HAS_TORCH = "torch" in SHIP
+else:
+    HAS_TORCH = _installed("torch") and _installed("ultralytics")
+
+if HAS_TORCH and not (_installed("torch") and _installed("ultralytics")):
+    print("[build_exe.spec] WARNING: torch requested but torch/ultralytics is not in .venv "
+          "- freezing ONNX only (pip install -r requirements-torch.txt)")
+    HAS_TORCH = False
+
+
+def _ort_providers() -> list:
+    try:
+        import onnxruntime as ort
+
+        return list(ort.get_available_providers())
+    except Exception:                                   # noqa: BLE001
+        return []
+
+
+_ORS = _ort_providers()
+print(f"[build_exe.spec] ship: onnxruntime {','.join(_ORS) or '?'}"
+      f" | torch: {'yes' if HAS_TORCH else 'no'}"
+      f" | openvino EP: {'yes' if any('OpenVINO' in p for p in _ORS) else 'no'}")
 
 
 def nvidia_dlls() -> list:

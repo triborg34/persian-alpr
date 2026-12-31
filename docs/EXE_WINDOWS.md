@@ -24,17 +24,47 @@ Requirements on the **build** machine only:
 | Node 20+ | optional — builds `frontend\dist`; without it an existing `frontend\dist` is used |
 | ~2 GB free disk | build cache + `dist\PersianALPR\` (≈ 330 MB) |
 
-Double-click **`build_windows.bat`** in the project folder. It prints seven steps:
+Double-click **`build_windows.bat`** in the project folder. First it asks which
+runtimes to ship inside the exe:
 
 ```
-[1/7] creating .venv ...
-[2/7] installing the build requirements ...
-[3/7] checking the ONNX model weights ...      (runs scripts\fetch_models.py if missing)
-[4/7] building the web UI ...                  (npm ci && npm run build)
-[5/7] building the server executable ...       (build_exe.spec   -> PersianALPR.exe)
-[6/7] building the launcher executable ...     (launcher_exe.spec -> PersianALPRLauncher.exe)
-[7/7] copying the launcher, the models and the rest of the project ...
+ Which runtimes should be shipped inside the exe?
+ (ONNX Runtime / ONNX models is always included)
+
+   [1] ONNX only                    small  (~330 MB)
+   [2] ONNX + Torch (.pt models)    large  (+2-4 GB, cu124 CUDA build)
+   [3] ONNX + OpenVINO              medium (Intel CPU/iGPU speed-up)
+   [4] ONNX + Torch + OpenVINO      largest
+
+ Choose 1-4 [default 1]:
 ```
+
+| Choice | What gets frozen | Notes |
+| --- | --- | --- |
+| 1 | onnxruntime (CPU) | `.pt` entries and OpenVINO stay unavailable in the exe |
+| 2 | + torch + ultralytics | step 3 then asks CPU or CUDA 12.x (cu124) torch; the folder grows by 2–4 GB |
+| 3 | onnxruntime-openvino | replaces the plain wheel, `ort_provider=openvino` works on Intel boxes |
+| 4 | both | everything |
+
+Not chosen = uninstalled from `.venv` before the build, so a previous choice does
+not leak into the next build. To skip the menu: `build_windows.bat 1` (or 2/3/4).
+
+Then it prints eight steps:
+
+```
+[1/8] creating .venv ...
+[2/8] installing the build requirements ...
+[3/8] optional runtimes ...                   (torch / onnxruntime-openvino as chosen)
+[4/8] checking the ONNX model weights ...    (runs scripts\fetch_models.py if missing)
+[5/8] building the web UI ...                (npm ci && npm run build)
+[6/8] building the server executable ...     (build_exe.spec   -> PersianALPR.exe)
+[7/8] building the launcher executable ...   (launcher_exe.spec -> PersianALPRLauncher.exe)
+[8/8] copying the launcher, the models and the rest of the project ...
+```
+
+Step 6 prints what is actually frozen, e.g.
+`onnxruntime 1.20.1 -> AzureExecutionProvider, CPUExecutionProvider, OpenVINOExecutionProvider`
+and the `[build_exe.spec] ship: ... | torch: yes/no | openvino EP: yes/no` line.
 
 Afterwards the folder looks like this (Explorer opens it automatically):
 
@@ -140,10 +170,10 @@ rem or Intel (OpenVINO EP)
 build_windows.bat
 ```
 
-`build_windows.bat` prints the wheel it is freezing at step 5:
+`build_windows.bat` prints the wheel it is freezing at step 6:
 
 ```
-[5/7] building the server executable ...
+[6/8] building the server executable ...
     onnxruntime 1.32.0 -> AzureExecutionProvider, CPUExecutionProvider, CUDAExecutionProvider
 ```
 

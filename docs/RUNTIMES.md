@@ -103,13 +103,20 @@ always visible in `/api/health` → `compute.ort_provider` / `compute.torch_devi
 
 ## 4. In the packaged exe
 
-`build_windows.bat` freezes whatever is in the build `.venv`:
+`build_windows.bat` asks which optional runtimes to ship (ONNX Runtime is always
+included) and installs/uninstalls the wheels in `.venv` accordingly:
 
-* `.pt` support: install `requirements-torch.txt` in `.venv` **before** the build —
-  step 5 prints `.pt (torch/ultralytics): yes`. PyTorch makes the folder much
-  bigger (several GB); without it the exe is ONNX-only and the `.pt` entries stay
-  unavailable.
-* OpenVINO / CUDA wheels: see [EXE_WINDOWS.md](EXE_WINDOWS.md) §3.
+| Menu choice | Frozen into the exe |
+| --- | --- |
+| 1 ONNX only | onnxruntime (CPU) |
+| 2 ONNX + Torch | + torch (CPU or cu124, it asks) + ultralytics → `.pt` models work |
+| 3 ONNX + OpenVINO | onnxruntime-openvino instead of the plain wheel → `ort_provider=openvino` |
+| 4 both | everything (largest) |
+
+`build_windows.bat 1|2|3|4` skips the menu. PyTorch makes the folder several GB
+bigger; without it the `.pt` entries stay unavailable in the exe. The CUDA
+provider for ONNX models (`onnxruntime-gpu[cuda,cudnn]`) is still installed by
+hand in `.venv` before the build - see [EXE_WINDOWS.md](EXE_WINDOWS.md) §3.
 
 The `.pt` weights themselves are read from `models\` next to the exe, like the
 ONNX ones, so they can be swapped without a rebuild.
