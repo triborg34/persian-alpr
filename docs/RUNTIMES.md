@@ -15,6 +15,7 @@ The matrix:
 | --- | --- | --- |
 | `.pt` | — | torch on `torch_device` → `cuda:0` if torch sees a GPU, else `cpu` |
 | `.pt` | `torch_device = cpu` | torch on the CPU |
+| `*_openvino_model/` folder | — | OpenVINO runtime via Ultralytics on `intel:cpu` / `intel:gpu` / `intel:npu` (`ALPR_OV_DEVICE`) |
 | `.onnx` | `ort_provider = auto` | CUDA when available, else OpenVINO if installed, else CPU |
 | `.onnx` | `ort_provider = cpu` | CPU |
 | `.onnx` | `ort_provider = openvino` | OpenVINO EP (needs `requirements-openvino.txt`) |
@@ -39,7 +40,9 @@ python scripts/fetch_models.py --with-pt
 # other link:  python scripts/fetch_models.py --with-pt --pt-zip-url <url>
 ```
 
-The zip carries both `.pt` files (and Ultralytics OpenVINO IR exports next to them):
+The zip carries both `.pt` files **and** the Ultralytics OpenVINO IR exports next to
+them (`chars_best_v26_openvino_model/`, `plate_det_model_openvino_model/`,
+`yolov8n_openvino_model/`):
 
 ```
 models/plate_det_model.pt      the plate detector      (Settings → مدل تشخیص → YOLO11n — پلاک، PyTorch (.pt))
@@ -65,9 +68,29 @@ curl http://127.0.0.1:8088/api/health
 and in the log:
 
 ```
-[alpr] torch detector models/plate_det_model.pt on cuda:0
-[alpr] torch chars reader models/chars_best_v26.pt on cuda:0
+[alpr] detector plate_det_model.pt on cuda:0 (torch)
+[alpr] chars reader chars_best_v26.pt on cuda:0 (torch)
 [alpr] runtime -> provider=auto, torch_device=cuda (detector ['torch:cuda:0'], reader ['torch:cuda:0'])
+```
+
+### OpenVINO IR folders (Ultralytics export)
+
+The same zip also carries `chars_best_v26_openvino_model/`,
+`plate_det_model_openvino_model/` and `yolov8n_openvino_model/`. Ultralytics runs
+those folders directly (its `YOLO("..._openvino_model")` path), so they appear as
+two more catalog entries:
+
+* Settings → مدل تشخیص → **YOLO11n — پلاک، OpenVINO IR (ultralytics)**
+* Settings → مدل خواندن → **CharsV26 — کاراکتر، OpenVINO IR (ultralytics)**
+
+They need `ultralytics` + the `openvino` package (both in `requirements-torch.txt`,
+no torch GPU needed for inference on the Intel box). The device for these follows
+`ALPR_OV_DEVICE` — `CPU` (default), `GPU`, `GPU.0`, `NPU` → `intel:cpu` /
+`intel:gpu` / `intel:npu`. `/api/health` reports them as `openvino:cpu` etc.:
+
+```
+[alpr] detector plate_det_model_openvino_model on intel:cpu (openvino IR)
+[alpr] chars reader chars_best_v26_openvino_model on intel:cpu (openvino IR)
 ```
 
 ## 2. The ONNX models (ONNX Runtime)

@@ -96,7 +96,7 @@ def test_canonical_and_models() -> None:
     from engine import model_registry
 
     ids = model_registry.model_ids()
-    check("catalog has 5 models", len(ids) == 5, str(ids))
+    check("catalog has 6 models", len(ids) == 6, str(ids))
     check("chars_v26 is catalogued", "chars_v26" in ids, str(ids))
     check("chars .pt reader is catalogued", "chars_v26_pt" in ids, str(ids))
     check("default is platrix", model_registry.DEFAULT_MODEL == "platrix")
@@ -120,10 +120,10 @@ def test_canonical_and_models() -> None:
 
     # ------------------------------------------------------------------ detectors
     det_ids = model_registry.detector_ids()
-    check("three plate detectors", len(det_ids) == 3, str(det_ids))
+    check("four plate detectors", len(det_ids) == 4, str(det_ids))
     check("torch .pt detector is catalogued", "yolo11_plate_pt" in det_ids, str(det_ids))
     check("default detector is platrix yolo8", model_registry.DEFAULT_DETECTOR == "platrix_yolo8")
-    check("detector catalog has entries", len(model_registry.detector_catalog()) == 3)
+    check("detector catalog has entries", len(model_registry.detector_catalog()) == 4)
     check("detector catalog reports availability",
           all("available" in m for m in model_registry.detector_catalog()))
     p_prim, p_fb = model_registry.detector_paths("platrix_yolo8")

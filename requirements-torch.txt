@@ -10,3 +10,6 @@
 # On the packaged exe this has to be installed in the build .venv BEFORE
 # build_windows.bat (the .pt support is frozen into PersianALPR.exe).
 ultralytics>=8.3.0
+
+# OpenVINO runtime for the *_openvino_model folders (ultralytics runs them directly)
+openvino>=2024.4.0

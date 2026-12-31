@@ -91,6 +91,18 @@ CATALOG: List[Dict[str, Any]] = [
         "recommended": False,
     },
     {
+        "id": "chars_v26_ov",
+        "label": "CharsV26 — کاراکتر، OpenVINO IR (ultralytics)",
+        "kind": "chars_ov",
+        "runtime": "ultralytics + openvino",
+        "repo": "chars_best_v26_openvino_model/ (محلی)",
+        "dir": "chars_best_v26_openvino_model",
+        "size_mb": 38,
+        "speed_ms": "15-45 روی CPU اینتل",
+        "note": "پوشه OpenVINO IR که ultralytics ساخته؛ روی CPU/GPU/NPU اینتل اجرا می‌شود (ALPR_OV_DEVICE).",
+        "recommended": False,
+    },
+    {
         "id": "hezar_plate",
         "label": "Hezar CRNN پلاک فارسی v2 — PyTorch",
         "kind": "hezar",
@@ -153,6 +165,17 @@ DETECTOR_CATALOG: List[Dict[str, Any]] = [
         "note": "همان detector با وزن .pt؛ روی torch و CUDA/CPU اجرا می‌شود (نیازمند ultralytics).",
         "recommended": False,
     },
+    {
+        "id": "yolo11_plate_ov",
+        "label": "YOLO11n — پلاک، OpenVINO IR (ultralytics)",
+        "kind": "ov",
+        "runtime": "ultralytics + openvino",
+        "repo": "plate_det_model_openvino_model/ (محلی)",
+        "dir": "plate_det_model_openvino_model",
+        "size_mb": 11,
+        "note": "پوشه OpenVINO IR؛ روی CPU/GPU/NPU اینتل اجرا می‌شود (ALPR_OV_DEVICE).",
+        "recommended": False,
+    },
 ]
 _DET_BY_ID = {m["id"]: m for m in DETECTOR_CATALOG}
 DEFAULT_DETECTOR = "platrix_yolo8"
@@ -211,6 +234,20 @@ def available(model_id: str) -> tuple[bool, str]:
         if not os.path.exists(labels):
             return False, "chars_v26.labels.json در models/ نیست"
         return True, ""
+    if m["kind"] == "chars_ov":
+        from .torch_models import openvino_available, ultralytics_available
+
+        if not ultralytics_available():
+            return False, "ultralytics/torch نصب نیست (pip install -r requirements-torch.txt)"
+        if not openvino_available():
+            return False, "بسته openvino نصب نیست (pip install openvino)"
+        folder = os.path.join(os.path.abspath(_models_dir()), m.get("dir") or "")
+        if not os.path.isdir(folder) or not any(f.endswith(".xml") for f in os.listdir(folder)):
+            return False, f"پوشه {m.get('dir')} در models/ نیست"
+        labels = os.path.join(os.path.abspath(_models_dir()), "chars_v26.labels.json")
+        if not os.path.exists(labels):
+            return False, "chars_v26.labels.json در models/ نیست"
+        return True, ""
 
     from .hezar_reader import hezar_available
 
@@ -230,6 +267,9 @@ def source_of(model_id: str) -> str:
     if m.get("kind") == "chars_pt":
         path = os.path.join(os.path.abspath(_models_dir()), m.get("file") or "")
         return "local" if (os.path.exists(path) and os.path.getsize(path) > 1024) else "missing"
+    if m.get("kind") == "chars_ov":
+        folder = os.path.join(os.path.abspath(_models_dir()), m.get("dir") or "")
+        return "local" if os.path.isdir(folder) else "missing"
     if m.get("kind") != "hezar":
         return "bundled"
     return "local" if local_path(model_id) else "hub"
@@ -252,6 +292,17 @@ def detector_available(model_id: str) -> tuple[bool, str]:
 
         if not ultralytics_available():
             return False, "ultralytics/torch نصب نیست (pip install -r requirements-torch.txt)"
+    if m.get("kind") == "ov":
+        from .torch_models import openvino_available, ultralytics_available
+
+        if not ultralytics_available():
+            return False, "ultralytics/torch نصب نیست (pip install -r requirements-torch.txt)"
+        if not openvino_available():
+            return False, "بسته openvino نصب نیست (pip install openvino)"
+        folder = os.path.join(os.path.abspath(_models_dir()), m.get("dir") or "")
+        if not os.path.isdir(folder) or not any(f.endswith(".xml") for f in os.listdir(folder)):
+            return False, f"پوشه {m.get('dir')} در models/ نیست"
+        return True, ""
     p = os.path.join(os.path.abspath(_models_dir()), m["file"])
     if not os.path.exists(p) or os.path.getsize(p) < 1024:
         return False, f"فایل {m['file']} در models/ نیست"
@@ -296,6 +347,8 @@ def detector_paths(model_id: str) -> tuple[str, Optional[str]]:
     """(primary, fallback) model paths for a detector id; falls back to the default."""
     m = _DET_BY_ID.get(model_id) or _DET_BY_ID[DEFAULT_DETECTOR]
     root = os.path.abspath(_models_dir())
+    if m.get("kind") == "ov":                       # an OpenVINO IR folder, no fallback
+        return os.path.join(root, m["dir"]), None
     primary = os.path.join(root, m["file"])
     fb_name = m.get("fallback_file")
     fb = os.path.join(root, fb_name) if fb_name else None
@@ -355,6 +408,14 @@ def build(model_id: str, model_dir: str, threads: int = 0, device: str | None = 
                 raise FileNotFoundError(f"{m.get('file')} is missing from {_models_dir()}")
             labels = os.path.join(os.path.dirname(path), "chars_v26.labels.json")
             reader = TorchCharsReader(path, labels, device=device or "auto")
+        elif m["kind"] == "chars_ov":
+            from .torch_models import TorchCharsReader
+
+            folder = os.path.join(os.path.abspath(_models_dir()), m.get("dir") or "")
+            if not os.path.isdir(folder):
+                raise FileNotFoundError(f"{m.get('dir')} is missing from {_models_dir()}")
+            labels = os.path.join(os.path.abspath(_models_dir()), "chars_v26.labels.json")
+            reader = TorchCharsReader(folder, labels, device=device or "auto")
         else:
             from .hezar_reader import HezarPlateReader
 
@@ -381,7 +442,7 @@ def detector_build(model_id: str, threads: int = 0, device: str | None = None,
     """Build the plate detector for `model_id`: ONNX on onnxruntime or .pt on torch."""
     m = _DET_BY_ID.get(model_id) or _DET_BY_ID[DEFAULT_DETECTOR]
     primary, fallback = detector_paths(m["id"])
-    if m.get("kind") == "torch":
+    if m.get("kind") in ("torch", "ov"):
         from .torch_models import TorchPlateDetector
 
         return TorchPlateDetector(primary, device=device or "auto", threads=threads)

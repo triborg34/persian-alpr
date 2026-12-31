@@ -20,6 +20,7 @@ Files go into `models/` next to the ONNX weights:
 from __future__ import annotations
 
 import json
+import os
 import threading
 from dataclasses import dataclass
 from typing import List
@@ -48,6 +49,36 @@ def ultralytics_available() -> bool:
         importlib.util.find_spec("ultralytics") is not None
         and importlib.util.find_spec("torch") is not None
     )
+
+
+def openvino_available() -> bool:
+    """The openvino runtime package (ultralytics needs it for *_openvino_model folders)."""
+    import importlib.util
+
+    return importlib.util.find_spec("openvino") is not None
+
+
+def is_openvino_dir(path: str) -> bool:
+    """An Ultralytics OpenVINO export: a folder with a .xml graph inside."""
+    if os.path.isdir(path):
+        try:
+            return any(name.endswith(".xml") for name in os.listdir(path))
+        except OSError:
+            return False
+    return path.replace("\\", "/").rstrip("/").endswith("_openvino_model")
+
+
+def ov_device() -> str:
+    """Ultralytics device string for an OpenVINO IR folder (intel:cpu / intel:gpu / intel:npu).
+
+    Honours ALPR_OV_DEVICE (CPU | GPU | GPU.0 | NPU), the same variable the
+    OpenVINO ONNX EP uses.
+    """
+    want = os.environ.get("ALPR_OV_DEVICE", "CPU").strip().upper()
+    base = want.split(".")[0].split(":")[0]
+    if base not in ("CPU", "GPU", "NPU"):
+        base = "CPU"
+    return f"intel:{base.lower()}"
 
 
 def resolve_device(device: str = "auto") -> str:
@@ -84,13 +115,18 @@ class TorchPlateDetector:
             raise RuntimeError("ultralytics/torch نصب نیست — pip install -r requirements-torch.txt")
         self.model_path = model_path
         self.size = size
-        self.device = resolve_device(device)
+        # a *_openvino_model folder is run by ultralytics through the OpenVINO runtime
+        self.openvino = is_openvino_dir(model_path)
+        self.device = ov_device() if self.openvino else resolve_device(device)
         self._lock = threading.Lock()
         self.model = _yolo(model_path)
-        print(f"[alpr] torch detector {model_path} on {self.device}")
+        print(f"[alpr] detector {os.path.basename(model_path.rstrip('/'))} on {self.device}"
+              f" ({'openvino IR' if self.openvino else 'torch'})")
 
     @property
     def providers(self) -> list:
+        if self.openvino:
+            return ["openvino:" + self.device.split(":")[-1]]
         return [f"torch:{self.device}"]
 
     def detect(
@@ -152,15 +188,19 @@ class TorchCharsReader:
             raise RuntimeError("ultralytics/torch نصب نیست — pip install -r requirements-torch.txt")
         self.model_path = model_path
         self.size = int(size) if size else SIZES[0]
-        self.device = resolve_device(device)
+        self.openvino = is_openvino_dir(model_path)
+        self.device = ov_device() if self.openvino else resolve_device(device)
         self._lock = threading.Lock()
         self.model = _yolo(model_path)
         with open(labels_path, encoding="utf-8") as f:
             self.labels: List[str] = json.load(f)
-        print(f"[alpr] torch chars reader {model_path} on {self.device}")
+        print(f"[alpr] chars reader {os.path.basename(model_path.rstrip('/'))} on {self.device}"
+              f" ({'openvino IR' if self.openvino else 'torch'})")
 
     @property
     def providers(self) -> list:
+        if self.openvino:
+            return ["openvino:" + self.device.split(":")[-1]]
         return [f"torch:{self.device}"]
 
     # ------------------------------------------------------------- internals
@@ -217,6 +257,9 @@ __all__ = [
     "TorchPlateDetector",
     "TorchCharsReader",
     "resolve_device",
+    "ov_device",
+    "is_openvino_dir",
     "torch_available",
     "ultralytics_available",
+    "openvino_available",
 ]
