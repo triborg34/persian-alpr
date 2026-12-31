@@ -382,7 +382,10 @@ Docker with a GPU: `docker compose -f docker-compose.yml -f docker-compose.gpu.y
 (needs the NVIDIA driver + nvidia-container-toolkit on the host).
 
 **Windows:** full walkthrough (venv, `onnxruntime-gpu`, CUDA/cuDNN/TensorRT paths, `run.ps1 -Gpu`,
-engine warm-up, troubleshooting table) in **[docs/WINDOWS.md](docs/WINDOWS.md)**:
+engine warm-up, troubleshooting table) in **[docs/WINDOWS.md](docs/WINDOWS.md)**.
+Packaged build with no Python on the target PC: run `build_windows.bat` → `dist\PersianALPR\`
+(`PersianALPR.exe` server + `PersianALPRLauncher.exe` window) — see
+**[docs/EXE_WINDOWS.md](docs/EXE_WINDOWS.md)**.
 
 ```powershell
 python scripts/check_gpu.py     # what can this machine actually do?

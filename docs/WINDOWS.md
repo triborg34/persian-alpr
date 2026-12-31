@@ -1,5 +1,10 @@
 # Running on Windows
 
+> **Want a single folder with no Python on the target PC?** Run
+> `build_windows.bat` once on a machine with internet: it builds
+> `dist\PersianALPR\` with `PersianALPR.exe` (server) and
+> `PersianALPRLauncher.exe` (window). Details: [EXE_WINDOWS.md](EXE_WINDOWS.md).
+>
 > **No internet on this PC?** Use the graphical launcher instead of the steps below:
 > double-click **`RUN.bat`** — it builds `.venv` from the local `wheels/` folder and opens a
 > window where you pick the port. Details: [OFFLINE_WINDOWS.md](OFFLINE_WINDOWS.md).
