@@ -1,4 +1,23 @@
-from .ort_providers import active_providers, make_session
+"""Persian ALPR engine package.
+
+Importing it also makes the log streams UTF-8: on a Windows console the default
+code page is cp1252, and a Persian message in a print() (e.g. the model
+availability reason) would raise UnicodeEncodeError and take the server down.
+"""
+import sys as _sys
+
+
+def _utf8_stdio() -> None:
+    for stream in (_sys.stdout, _sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:                            # noqa: BLE001 - no reconfigure / no stream
+            pass
+
+
+_utf8_stdio()
+
+from .ort_providers import active_providers, make_session  # noqa: E402
 from .pipeline import ALPREngine, PlateDetection, annotate
 from .model_registry import (
     DEFAULT_DETECTOR as DEFAULT_DET_MODEL,

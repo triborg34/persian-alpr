@@ -87,6 +87,13 @@ def _diagnose() -> int:
         print("[hint] onnxruntime is not in this build - rebuild it after "
               "pip install -r requirements.txt in the build .venv")
 
+    for module in ("torch", "ultralytics", "openvino"):
+        try:
+            __import__(module)
+            print(f"[OK  ] {module} (optional - .pt / OpenVINO IR models)")
+        except Exception:                             # noqa: BLE001
+            print(f"[--  ] {module} not in this build (optional - .pt / OpenVINO IR models)")
+
     models = Path(os.environ.get("ALPR_MODELS") or (root / "models"))
     if not models.is_dir():
         models = bundle_root() / "models"
@@ -117,7 +124,17 @@ def _diagnose() -> int:
     return 0 if ok else 1
 
 
+def _force_utf8_stdio() -> None:
+    """A Windows console is cp1252 by default: Persian log lines would raise."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:                                 # noqa: BLE001
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _force_utf8_stdio()
     parser = argparse.ArgumentParser(
         prog="PersianALPR",
         description="Persian (Iranian) license plate reader - server + web dashboard",

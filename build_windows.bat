@@ -99,6 +99,12 @@ if "%SHIP_TORCH%"=="1" (
         "%PY%" -m pip install -q -r requirements-torch.txt
     )
     if errorlevel 1 goto :failed
+    "%PY%" -c "import torch, ultralytics" 2>nul
+    if errorlevel 1 (
+        echo ERROR: torch/ultralytics is not importable in .venv after the install.
+        echo        Try:  .venv\Scripts\python -m pip install -r requirements-torch.txt
+        goto :failed
+    )
 ) else (
     echo     torch: not shipped
     "%PY%" -m pip uninstall -y -q torch torchvision ultralytics >nul 2>nul
@@ -151,6 +157,7 @@ if errorlevel 1 (
 echo [6/8] building the server executable ...
 rem  show which onnxruntime is frozen into the exe: the GPU one must be in .venv
 "%PY%" -c "import onnxruntime as o; print('    onnxruntime', o.__version__, '->', ', '.join(o.get_available_providers()))"
+"%PY%" -c "import importlib.util as u; print('    .pt (torch+ultralytics):', 'yes' if (u.find_spec('torch') and u.find_spec('ultralytics')) else 'no')"
 "%PY%" -m PyInstaller --noconfirm --clean build_exe.spec
 if errorlevel 1 goto :failed
 

@@ -128,12 +128,23 @@ def nvidia_dlls() -> list:
 binaries = nvidia_dlls()
 
 
+# torch / ultralytics / openvino are imported *inside* functions in
+# engine/torch_models.py, so the static analyser cannot see them: list them here.
+torch_imports = [
+    "ultralytics", "ultralytics.models", "ultralytics.nn", "ultralytics.utils",
+    "torch", "torch.cuda", "torch.backends", "torch.backends.cudnn",
+    "torchvision", "torchvision.ops",
+]
+if HAS_TORCH and _installed("openvino"):
+    torch_imports += ["openvino"]
+
 hiddenimports = (
     submodules("backend")
     + submodules("engine")
     + submodules("uvicorn")
     + submodules("nrcpy")                               # NRC gate relay client (optional)
     + (submodules("ultralytics") if HAS_TORCH else [])  # .pt models (optional)
+    + (torch_imports if HAS_TORCH else [])
     + [
         "fastapi", "starlette", "pydantic", "multipart", "python_multipart",
         "onnxruntime", "cv2", "numpy", "PIL", "PIL.Image", "PIL.ImageDraw",
@@ -147,6 +158,15 @@ hiddenimports = (
 )
 
 datas = []
+if HAS_TORCH:
+    # ultralytics ships yaml configs + the settings/defaults it reads at runtime
+    try:
+        from PyInstaller.utils.hooks import collect_data_files
+
+        datas += collect_data_files("ultralytics")
+        print("[build_exe.spec] ultralytics data files collected")
+    except Exception as exc:                            # noqa: BLE001
+        print(f"[build_exe.spec] WARNING: could not collect ultralytics data files: {exc}")
 datas += tree(os.path.join(ROOT, "frontend", "dist"), "frontend/dist")
 datas += tree(os.path.join(ROOT, "models"), "models", skip=("hezar", ".cache"))   # torch-only + hf cache
 datas += tree(os.path.join(ROOT, "fonts"), "fonts")
