@@ -31,7 +31,15 @@ pip install -r requirements-torch.txt          # ultralytics (+ torch)
 #   pip install torch --index-url https://download.pytorch.org/whl/cu124
 ```
 
-Put the weights in `models/` next to the ONNX ones:
+Get the weights — one command downloads them into `models/`:
+
+```bash
+python scripts/fetch_models.py --with-pt
+# from ALPR_PT_ZIP (default https://s41.uupload.ir/files/amnafarinan/temp/ptmodel.zip)
+# other link:  python scripts/fetch_models.py --with-pt --pt-zip-url <url>
+```
+
+The zip carries both `.pt` files (and Ultralytics OpenVINO IR exports next to them):
 
 ```
 models/plate_det_model.pt      the plate detector      (Settings → مدل تشخیص → YOLO11n — پلاک، PyTorch (.pt))

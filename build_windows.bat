@@ -172,7 +172,9 @@ exit /b 0
 
 :fetch_models
 echo     weights missing - fetching with scripts\fetch_models.py ...
-"%PY%" scripts\fetch_models.py
+set "PTFLAG="
+if "%SHIP_TORCH%"=="1" set "PTFLAG=--with-pt"
+"%PY%" scripts\fetch_models.py %PTFLAG%
 if errorlevel 1 echo     WARNING: the model download failed; the program will not read plates.
 exit /b 0
 
