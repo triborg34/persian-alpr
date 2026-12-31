@@ -96,14 +96,21 @@ Double-click **`PersianALPRLauncher.exe`**. The window has:
 | --- | --- |
 | **Port** | any port, default `8088` → the dashboard is `http://127.0.0.1:8088/` |
 | **Host** | `127.0.0.1` = this PC only; `0.0.0.0` = reachable from the LAN (Windows Firewall asks once — Allow) |
-| **Compute** | execution provider: `auto` (try CUDA/TensorRT/OpenVINO then CPU), `cpu`, `cuda`, `tensorrt`, `openvino` |
+| **Torch device** | `auto` / `cuda` / `cpu` — the device for the `.pt` (PyTorch) models |
+| **Runtime** | `auto (dashboard)` · `onnx - cpu` · `onnx - cuda` · `openvino - IR` · `torch - .pt` — sets the provider and the model family in one go |
+| **Detector** / **Reader** | optional model choice for each; `auto (runtime default)` picks the matching one (`platrix*` for onnx, `*_ov` for OpenVINO IR, `*_pt` for torch) |
 | **Open the browser when the server is ready** | opens the dashboard after `/api/health` answers |
 | **Start the server automatically when this window opens** | for a gate PC that should just start |
 | **Start (F5)** | checks the port, starts `PersianALPR.exe`, waits for `/api/health` |
 | **Stop (Esc)** | stops the server and its child processes |
-| **Save settings** | writes `data\launcher.json` (port, host, compute, checkboxes) |
+| **Save settings** | writes `data\launcher.json` (port, host, runtime, models, checkboxes) |
 | **Offline check** | runs `PersianALPR.exe --check` and prints the result in the log |
 | **Open in browser** | opens the dashboard URL |
+
+The **Runtime** + **Detector** + **Reader** choice is written to `data\runtime.json` and
+adopted into the dashboard settings (SQLite) when the server starts — so the
+Settings page shows exactly what was launched, and the next time the launcher
+opens it prepopulates those values again. See [RUNTIMES.md](RUNTIMES.md).
 
 While it runs the status line shows the health of the server, e.g.
 

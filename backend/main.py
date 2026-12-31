@@ -111,6 +111,8 @@ async def lifespan(app: FastAPI):
     global engine, manager
     from engine import runtime_config
 
+    # the launcher writes what it was started with (data/runtime.json): adopt it
+    runtime_config.apply_launcher_settings(settings_store)
     current = settings_store.get()
     provider = runtime_config.resolve_provider(current.get("ort_provider"))
     torch_device = runtime_config.resolve_torch_device(current.get("torch_device"))
@@ -568,6 +570,15 @@ def put_settings(patch: SettingsPatch) -> dict:
                           f"| reader {info.get('reader')}")
 
     updated = settings_store.update(data)
+    if any(k in data for k in ("ort_provider", "torch_device", "det_model", "ocr_model")):
+        from engine import runtime_config
+
+        runtime_config.write_runtime_file(
+            provider=updated.get("ort_provider"),
+            torch_device=updated.get("torch_device"),
+            det_model=updated.get("det_model"),
+            ocr_model=updated.get("ocr_model"),
+        )
     bus.publish({"type": "settings", "data": updated})
     return {
         "ok": True,

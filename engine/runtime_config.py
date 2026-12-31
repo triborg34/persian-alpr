@@ -43,19 +43,45 @@ def read_runtime_file() -> dict:
         return {}
 
 
-def write_runtime_file(provider: str | None = None, torch_device: str | None = None) -> None:
+SETTING_KEYS = ("ort_provider", "torch_device", "det_model", "ocr_model")
+
+
+def write_runtime_file(provider: str | None = None, torch_device: str | None = None,
+                       det_model: str | None = None, ocr_model: str | None = None) -> None:
     """Persist the launcher/dashboard choice so both windows show the same state."""
     current = read_runtime_file()
     if provider is not None:
         current["ort_provider"] = provider if provider in ORT_PROVIDERS else "auto"
     if torch_device is not None:
         current["torch_device"] = torch_device if torch_device in TORCH_DEVICES else "auto"
+    if det_model is not None:
+        current["det_model"] = det_model
+    if ocr_model is not None:
+        current["ocr_model"] = ocr_model
     try:
         os.makedirs(os.path.dirname(runtime_file()), exist_ok=True)
         with open(runtime_file(), "w", encoding="utf-8") as f:
             json.dump(current, f, ensure_ascii=False, indent=2)
     except OSError:
         pass
+
+
+def apply_launcher_settings(store) -> dict:
+    """Copy the launcher's last choice (data/runtime.json) into the settings store.
+
+    Called once at server start: the launcher wrote the models/runtime it was
+    started with, so the dashboard shows (and keeps) exactly that.
+    """
+    pending = read_runtime_file()
+    patch = {k: str(pending[k]) for k in SETTING_KEYS if str(pending.get(k) or "").strip()}
+    if not patch:
+        return {}
+    current = store.get()
+    changed = {k: v for k, v in patch.items() if str(current.get(k)) != v}
+    if changed:
+        store.update(changed)
+        print(f"[alpr] settings taken from the launcher: {changed}")
+    return changed
 
 
 def _pick(setting: str | None, env_name: str, file_key: str, allowed: tuple) -> str:

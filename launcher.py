@@ -37,6 +37,25 @@ import launcher_core as core  # noqa: E402
 HOSTS = ("127.0.0.1", "0.0.0.0")
 PROVIDERS = core.PROVIDERS          # onnxruntime EP: auto / cpu / cuda / openvino
 TORCH_DEVICES = core.TORCH_DEVICES  # device for the .pt (PyTorch) models
+RUNTIME_LABELS = [label for _id, label in core.RUNTIMES]
+DET_LABELS = [label for _id, label in core.DET_MODELS]
+OCR_LABELS = [label for _id, label in core.OCR_MODELS]
+
+
+def _id_of(pairs, label: str) -> str:
+    """Model/runtime id for the label shown in a combobox."""
+    for item_id, item_label in pairs:
+        if item_label == label:
+            return item_id
+    return ""
+
+
+def _label_of(pairs, value: str) -> str:
+    """Label to show for an id (falls back to the 'auto' entry)."""
+    for item_id, item_label in pairs:
+        if item_id == value:
+            return item_label
+    return pairs[0][1] if pairs else ""
 COLORS = {
     "idle": "#6b7280",
     "starting": "#d97706",
@@ -64,10 +83,20 @@ class LauncherApp:
         root.minsize(760, 480)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
 
+        # the dashboard settings (SQLite) are the source of truth; the launcher shows
+        # them and writes its own choice back (data/runtime.json -> settings on start)
+        current = core.read_db_settings()
+        runtime_id = core.derive_runtime(current) if current else str(self.settings.get("runtime", "auto"))
+        det_id = str(current.get("det_model", "")) if current else str(self.settings.get("det_model", ""))
+        ocr_id = str(current.get("ocr_model", "")) if current else str(self.settings.get("ocr_model", ""))
+        torch_dev = str(current.get("torch_device", "auto")) if current else str(self.settings.get("torch_device", "auto"))
+
         self.port_var = tk.StringVar(value=str(self.settings.get("port", 8088)))
         self.host_var = tk.StringVar(value=str(self.settings.get("host", "127.0.0.1")))
-        self.provider_var = tk.StringVar(value=str(self.settings.get("provider", "auto")))
-        self.torch_device_var = tk.StringVar(value=str(self.settings.get("torch_device", "auto")))
+        self.runtime_var = tk.StringVar(value=_label_of(core.RUNTIMES, runtime_id))
+        self.det_var = tk.StringVar(value=_label_of(core.DET_MODELS, det_id))
+        self.ocr_var = tk.StringVar(value=_label_of(core.OCR_MODELS, ocr_id))
+        self.torch_device_var = tk.StringVar(value=torch_dev if torch_dev in TORCH_DEVICES else "auto")
         self.browser_var = tk.BooleanVar(value=bool(self.settings.get("open_browser", True)))
         self.auto_start_var = tk.BooleanVar(value=bool(self.settings.get("auto_start", False)))
         self.status_var = tk.StringVar(value="Ready")
@@ -104,27 +133,37 @@ class LauncherApp:
         self.host_box.grid(row=0, column=3, sticky="w")
         self.host_var.trace_add("write", lambda *_: self._refresh_url())
 
-        ttk.Label(form, text="ONNX").grid(row=0, column=4, sticky="w", padx=(16, 6))
-        ttk.Combobox(form, values=PROVIDERS, textvariable=self.provider_var, width=9,
+        ttk.Label(form, text="Torch device").grid(row=0, column=4, sticky="w", padx=(16, 6))
+        ttk.Combobox(form, values=TORCH_DEVICES, textvariable=self.torch_device_var, width=8,
                      state="readonly").grid(row=0, column=5, sticky="w")
 
-        ttk.Label(form, text="Torch").grid(row=0, column=6, sticky="w", padx=(14, 6))
-        ttk.Combobox(form, values=TORCH_DEVICES, textvariable=self.torch_device_var, width=7,
-                     state="readonly").grid(row=0, column=7, sticky="w")
+        ttk.Label(form, text="Runtime").grid(row=1, column=0, sticky="w", pady=(8, 0))
+        self.runtime_box = ttk.Combobox(form, values=RUNTIME_LABELS, textvariable=self.runtime_var,
+                                        width=16, state="readonly")
+        self.runtime_box.grid(row=1, column=1, sticky="w", pady=(8, 0))
+        self.runtime_var.trace_add("write", lambda *_: self._on_runtime_change())
+
+        ttk.Label(form, text="Detector").grid(row=1, column=2, sticky="w", padx=(12, 6), pady=(8, 0))
+        ttk.Combobox(form, values=DET_LABELS, textvariable=self.det_var, width=25,
+                     state="readonly").grid(row=1, column=3, columnspan=2, sticky="w", pady=(8, 0))
+
+        ttk.Label(form, text="Reader").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        ttk.Combobox(form, values=OCR_LABELS, textvariable=self.ocr_var, width=25,
+                     state="readonly").grid(row=2, column=1, columnspan=3, sticky="w", pady=(6, 0))
 
         ttk.Checkbutton(form, text="Open the browser when the server is ready",
                         variable=self.browser_var).grid(
-            row=1, column=0, columnspan=6, sticky="w", pady=(8, 0)
+            row=3, column=0, columnspan=6, sticky="w", pady=(8, 0)
         )
         ttk.Checkbutton(form,
                         text="Start the server automatically when this window opens",
                         variable=self.auto_start_var).grid(
-            row=2, column=0, columnspan=6, sticky="w", pady=(4, 0)
+            row=4, column=0, columnspan=6, sticky="w", pady=(4, 0)
         )
 
-        ttk.Label(form, text="Server file").grid(row=3, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(form, text="Server file").grid(row=5, column=0, sticky="w", pady=(10, 0))
         self.server_label = ttk.Label(form, text="-", foreground="#2563eb")
-        self.server_label.grid(row=3, column=1, columnspan=5, sticky="w", pady=(10, 0))
+        self.server_label.grid(row=5, column=1, columnspan=5, sticky="w", pady=(10, 0))
         self._refresh_server_label()
 
         buttons = ttk.Frame(outer)
@@ -164,6 +203,7 @@ class LauncherApp:
         self.log_text.pack(side="left", fill="both", expand=True)
         self.log_text.configure(state="disabled")
 
+        self._ready = True                 # runtime trace may reset the model pickers now
         self.port_entry.focus_set()
         if self.auto_start_var.get():
             self.log("- auto start is enabled, starting the server ...")
@@ -210,6 +250,20 @@ class LauncherApp:
     def _refresh_url(self) -> None:
         self.url_label.configure(text=self._url())
 
+    def _on_runtime_change(self) -> None:
+        """A new runtime resets the two model pickers to 'auto (runtime default)'."""
+        if getattr(self, "_ready", False):
+            self.det_var.set(DET_LABELS[0])
+            self.ocr_var.set(OCR_LABELS[0])
+
+    def runtime_ids(self) -> tuple[str, str, str]:
+        """(runtime, det_model, ocr_model) from the combobox labels ('' = auto)."""
+        return (
+            _id_of(core.RUNTIMES, self.runtime_var.get()) or "auto",
+            _id_of(core.DET_MODELS, self.det_var.get()),
+            _id_of(core.OCR_MODELS, self.ocr_var.get()),
+        )
+
     def _refresh_server_label(self) -> None:
         if self.server_exe is not None:
             text = str(self.server_exe)
@@ -250,9 +304,12 @@ class LauncherApp:
             settings["port"] = int(self.port_var.get().strip())
         except ValueError:
             settings["port"] = self.settings.get("port", 8088)
+        runtime, det_model, ocr_model = self.runtime_ids()
         settings.update(
             host=self.host_var.get() or "127.0.0.1",
-            provider=self.provider_var.get() or "auto",
+            runtime=runtime,
+            det_model=det_model,
+            ocr_model=ocr_model,
             torch_device=self.torch_device_var.get() or "auto",
             open_browser=bool(self.browser_var.get()),
             auto_start=bool(self.auto_start_var.get()),
@@ -267,7 +324,7 @@ class LauncherApp:
         parts = [
             f"port {self.settings['port']}",
             f"host {self.settings['host']}",
-            f"onnx {self.settings['provider']}",
+            f"runtime {self.settings.get('runtime', 'auto')}",
             f"torch {self.settings.get('torch_device', 'auto')}",
             "auto start on" if self.settings["auto_start"] else "auto start off",
             "browser on open" if self.settings["open_browser"] else "browser manual",
@@ -289,8 +346,11 @@ class LauncherApp:
         if port is None:
             return
         host = self.host_var.get() or "127.0.0.1"
-        provider = self.provider_var.get() or "auto"
+        runtime, det_model, ocr_model = self.runtime_ids()
         torch_device = self.torch_device_var.get() or "auto"
+        # runtime + models -> the server settings the dashboard will show
+        chosen = core.launcher_runtime_settings(runtime, det_model, ocr_model, torch_device)
+        provider = chosen.get("ort_provider", "auto")
 
         if not core.port_is_free(host, port):
             self.set_status("error", f"Port {port} is already used")
@@ -325,8 +385,10 @@ class LauncherApp:
 
         cmd, cwd = core.server_command(self.server_exe, python, host, port, provider)
         env = core.server_environment(provider, torch_device=torch_device)
-        # the dashboard reads the same file, so both windows agree on the device
-        core.write_runtime_config(provider, torch_device)
+        # written to data/runtime.json: the server adopts it into the settings (DB)
+        # at startup, so the dashboard shows exactly what was launched
+        core.write_runtime_config(provider, torch_device,
+                                  chosen.get("det_model"), chosen.get("ocr_model"))
         self.stopping.clear()
         self.server = core.ServerRunner(
             cmd=cmd, cwd=cwd, env=env, on_line=self.log, on_exit=self._on_exit
@@ -347,7 +409,9 @@ class LauncherApp:
         self.set_status("starting", "Starting the server ...")
         how = str(self.server_exe) if self.server_exe is not None else "uvicorn (project python)"
         self.log(f"$ {' '.join(cmd)}")
-        self.log(f"starting {how} on {self._url()} (onnx: {provider}, torch: {torch_device})")
+        self.log(f"starting {how} on {self._url()} (runtime: {runtime}, onnx: {provider}, "
+                 f"torch: {torch_device}, det: {chosen.get('det_model', '-')}, "
+                 f"ocr: {chosen.get('ocr_model', '-')})")
         threading.Thread(
             target=self._await_health, args=(self._url(),), name="health", daemon=True
         ).start()

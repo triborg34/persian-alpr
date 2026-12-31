@@ -126,27 +126,38 @@ installed (see [WINDOWS.md](WINDOWS.md) §2 and §2b for the CUDA/cuDNN details)
 
 ## 3. Launcher window ↔ dashboard: the same values
 
-Both write `data/runtime.json`:
+The launcher picks the runtime and (optionally) the models:
 
-```json
-{ "ort_provider": "cuda", "torch_device": "cuda" }
-```
+| Control | Values |
+| --- | --- |
+| **Runtime** | `auto (dashboard)` · `onnx - cpu` · `onnx - cuda` · `openvino - IR` · `torch - .pt` |
+| **Torch device** | `auto` · `cuda` · `cpu` |
+| **Detector** / **Reader** | `auto (runtime default)` or any catalog model |
 
-* The launcher (**ONNX** and **Torch** lists next to the port) writes it when you
-  press Start or Save settings, and passes `ALPR_PROVIDER` / `ALPR_TORCH_DEVICE`
-  to the server it starts.
-* The dashboard writes it whenever you save either setting.
+What a runtime writes (into the dashboard settings):
 
-Precedence, highest first:
+| Runtime | `ort_provider` | `det_model` / `ocr_model` if left on auto |
+| --- | --- | --- |
+| `auto (dashboard)` | `auto` | unchanged |
+| `onnx - cpu` | `cpu` | `platrix_yolo8` / `platrix` |
+| `onnx - cuda` | `cuda` | `platrix_yolo8` / `platrix` |
+| `openvino - IR` | `openvino` | `yolo11_plate_ov` / `chars_v26_ov` |
+| `torch - .pt` | `auto` | `yolo11_plate_pt` / `chars_v26_pt` |
 
-1. the dashboard setting, when it is not `auto` (SQLite, applied live)
-2. `ALPR_PROVIDER` / `ALPR_TORCH_DEVICE` (server `--provider` / `--torch-device`, launcher)
-3. `data/runtime.json`
-4. `auto`
+Mechanics:
 
-So a choice made in the dashboard wins until you set it back to `auto`; while it
-is `auto` the launcher (or the command line) decides. The effective state is
-always visible in `/api/health` → `compute.ort_provider` / `compute.torch_device`.
+* On **Start**, the launcher writes the four keys to `data/runtime.json` and passes
+  `ALPR_PROVIDER` / `ALPR_TORCH_DEVICE` to the server it starts.
+* The server adopts them into the settings store (SQLite) on start — the dashboard
+  shows exactly what was launched, and it survives restarts.
+* The launcher reads the current settings back from `data/alpr.db` when it opens,
+  so a change made in the dashboard shows up in the launcher next time.
+* The dashboard writes the same four keys to `data/runtime.json` on save.
+
+Precedence for the provider/device (highest first): the dashboard setting when it
+is not `auto` → `ALPR_PROVIDER` / `ALPR_TORCH_DEVICE` → `data/runtime.json` →
+`auto`. The effective state is visible in `/api/health` → `compute.ort_provider`,
+`compute.torch_device`, `compute.det_model`, `compute.ocr_model`.
 
 ## 4. In the packaged exe
 

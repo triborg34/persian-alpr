@@ -32,6 +32,99 @@ DEFAULTS = {
 PROVIDERS = ("auto", "cpu", "cuda", "openvino")
 TORCH_DEVICES = ("auto", "cuda", "cpu")
 
+# What the launcher can pick: a runtime (= model family + provider) and the models.
+RUNTIMES = [
+    ("auto", "auto (dashboard)"),
+    ("onnx_cpu", "onnx - cpu"),
+    ("onnx_cuda", "onnx - cuda"),
+    ("openvino", "openvino - IR"),
+    ("torch", "torch - .pt"),
+]
+MODEL_DEFAULTS = {
+    "onnx": ("platrix_yolo8", "platrix"),
+    "openvino": ("yolo11_plate_ov", "chars_v26_ov"),
+    "torch": ("yolo11_plate_pt", "chars_v26_pt"),
+}
+DET_MODELS = [
+    ("", "auto (runtime default)"),
+    ("platrix_yolo8", "platrix_yolo8 - Platrix YOLOv8 ONNX"),
+    ("yolo11_plate", "yolo11_plate - YOLO11n ONNX"),
+    ("yolo11_plate_pt", "yolo11_plate_pt - YOLO11n .pt (torch)"),
+    ("yolo11_plate_ov", "yolo11_plate_ov - YOLO11n OpenVINO IR"),
+]
+OCR_MODELS = [
+    ("", "auto (runtime default)"),
+    ("platrix", "platrix - Platrix CRNN ONNX"),
+    ("chars_v26", "chars_v26 - CharsV26 ONNX"),
+    ("chars_v26_pt", "chars_v26_pt - CharsV26 .pt (torch)"),
+    ("chars_v26_ov", "chars_v26_ov - CharsV26 OpenVINO IR"),
+    ("hezar_plate", "hezar_plate - Hezar CRNN (torch)"),
+    ("hezar_base", "hezar_base - Hezar base (torch)"),
+]
+
+
+def launcher_runtime_settings(runtime: str, det_model: str = "", ocr_model: str = "",
+                              torch_device: str = "auto") -> dict:
+    """Server settings (ort_provider, torch_device, det_model, ocr_model) for a runtime choice."""
+    settings: dict = {"torch_device": torch_device if torch_device in TORCH_DEVICES else "auto"}
+    det_default = ocr_default = ""
+    if runtime == "onnx_cpu":
+        settings["ort_provider"] = "cpu"
+        det_default, ocr_default = MODEL_DEFAULTS["onnx"]
+    elif runtime == "onnx_cuda":
+        settings["ort_provider"] = "cuda"
+        det_default, ocr_default = MODEL_DEFAULTS["onnx"]
+    elif runtime == "openvino":
+        settings["ort_provider"] = "openvino"
+        det_default, ocr_default = MODEL_DEFAULTS["openvino"]
+    elif runtime == "torch":
+        settings["ort_provider"] = "auto"
+        det_default, ocr_default = MODEL_DEFAULTS["torch"]
+    else:
+        settings["ort_provider"] = "auto"
+    det = det_model or det_default
+    ocr = ocr_model or ocr_default
+    if det:
+        settings["det_model"] = det
+    if ocr:
+        settings["ocr_model"] = ocr
+    return settings
+
+
+def derive_runtime(settings: dict) -> str:
+    """The launcher's runtime id matching a settings dict (models + provider)."""
+    det = str(settings.get("det_model") or "")
+    ocr = str(settings.get("ocr_model") or "")
+    provider = str(settings.get("ort_provider") or "auto")
+    if det.endswith("_pt") or ocr.endswith("_pt"):
+        return "torch"
+    if det.endswith("_ov") or ocr.endswith("_ov"):
+        return "openvino"
+    if provider == "cuda":
+        return "onnx_cuda"
+    if provider == "cpu":
+        return "onnx_cpu"
+    if provider == "openvino":
+        return "openvino"
+    return "auto"
+
+
+def read_db_settings() -> dict:
+    """Current dashboard settings from data/alpr.db (read-only, best effort)."""
+    path = runtime_root() / "data" / "alpr.db"
+    if not path.is_file():
+        return {}
+    try:
+        import sqlite3
+
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            return {str(k): str(v) for k, v in conn.execute("SELECT key, value FROM settings")}
+        finally:
+            conn.close()
+    except Exception:                                   # noqa: BLE001 - best effort
+        return {}
+
 
 # ------------------------------------------------------------------- folders
 def runtime_root() -> Path:
@@ -57,8 +150,9 @@ def runtime_config_path() -> Path:
     return runtime_root() / "data" / "runtime.json"
 
 
-def write_runtime_config(provider: str, torch_device: str) -> None:
-    """Persist the launcher choice where the server reads it (ALSO read by the dashboard)."""
+def write_runtime_config(provider: str, torch_device: str, det_model: str | None = None,
+                         ocr_model: str | None = None) -> None:
+    """Persist the launcher choice where the server reads it (the dashboard adopts it)."""
     data: dict = {}
     try:
         data = json.loads(runtime_config_path().read_text(encoding="utf-8"))
@@ -68,6 +162,11 @@ def write_runtime_config(provider: str, torch_device: str) -> None:
         pass
     data["ort_provider"] = provider if provider in PROVIDERS else "auto"
     data["torch_device"] = torch_device if torch_device in TORCH_DEVICES else "auto"
+    for key, value in (("det_model", det_model), ("ocr_model", ocr_model)):
+        if value:
+            data[key] = value
+        else:
+            data.pop(key, None)
     try:
         path = runtime_config_path()
         path.parent.mkdir(parents=True, exist_ok=True)
