@@ -140,9 +140,49 @@ rem or Intel (OpenVINO EP)
 build_windows.bat
 ```
 
+`build_windows.bat` prints the wheel it is freezing at step 5:
+
+```
+[5/7] building the server executable ...
+    onnxruntime 1.32.0 -> AzureExecutionProvider, CPUExecutionProvider, CUDAExecutionProvider
+```
+
 Then on the gate PC the launcher's **Compute** list picks it (`auto` prefers
-TensorRT → CUDA → OpenVINO → CPU). TensorRT still needs the TensorRT 10 DLLs on
-the target machine (`TRT_ROOT`, see [WINDOWS.md](WINDOWS.md)).
+CUDA → OpenVINO → CPU; the TensorRT EP is currently disabled in the engine).
+
+### The exe runs on CPU although pip freeze shows onnxruntime-gpu
+
+The exe carries **its own copy** of onnxruntime: whichever wheel was installed in
+the **build `.venv`** (the one `build_windows.bat` creates). A GPU wheel installed
+in your global Python or in another venv is not in the exe.
+
+Check it in this order:
+
+```bat
+rem 1) what the exe itself contains - look for CUDAExecutionProvider
+PersianALPR.exe --check
+
+rem 2) what the build venv has - must list ONE line: onnxruntime-gpu
+.venv\Scripts\python -m pip list | findstr /i onnxruntime
+
+rem 3) what the running server reports
+rem    http://127.0.0.1:8088/api/health -> compute.available, compute.chain, compute.gpu
+```
+
+| Result | Meaning | Fix |
+| --- | --- | --- |
+| `--check` lists only `CPUExecutionProvider` | the exe was built from the CPU wheel | install `onnxruntime-gpu[cuda,cudnn]` in `.venv`, rebuild |
+| `.venv` lists both `onnxruntime` and `onnxruntime-gpu` | the CPU wheel overwrote the GPU DLLs | `pip uninstall -y onnxruntime onnxruntime-gpu`, then reinstall the GPU one |
+| `available` has CUDA but `chain`/`sessions` are CPU | the CUDA EP failed to start (see the launcher log: `… failed (…) — falling back to CPU`) | CUDA/cuDNN runtime missing — see below |
+| `compute.requested` is `cpu` | the launcher's **Compute** box is set to `cpu` | set it to `auto` or `cuda` and Save |
+
+ONNX Runtime ≥ 1.27 (e.g. 1.32) is a **CUDA 13** build: it needs a driver with
+CUDA 13 support and cuDNN 9. `pip install "onnxruntime-gpu[cuda,cudnn]"` pulls
+the cu13 runtime + cuDNN 9 wheels into the build venv — `build_exe.spec` bundles
+their DLLs into `_internal\` (CUDA EP is loaded from there), so the target PC
+needs only a recent NVIDIA driver, no CUDA toolkit. With a plain
+`onnxruntime-gpu` install the box has to provide CUDA 13 + cuDNN 9 on `PATH`
+(`TRT_ROOT`/CUDA path details in [WINDOWS.md](WINDOWS.md)).
 
 ---
 

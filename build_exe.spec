@@ -50,6 +50,40 @@ def submodules(name: str) -> list:
         return []
 
 
+def nvidia_dlls() -> list:
+    """CUDA/cuDNN DLLs from the nvidia-* wheels, when onnxruntime-gpu[cuda,cudnn] is installed.
+
+    PyInstaller's onnxruntime hook collects onnxruntime\capi\*.dll (the CUDA provider
+    itself), but not the cuBLAS/cuDNN runtime that comes from the separate nvidia-*
+    packages - without those the CUDA EP is advertised and then fails to start, and
+    the session silently lands on CPU.
+    """
+    out = []
+    try:
+        import nvidia                                    # namespace package
+    except Exception:                                   # noqa: BLE001
+        return out
+    for base in list(getattr(nvidia, "__path__", []) or []):
+        try:
+            packages = os.listdir(base)
+        except OSError:
+            continue
+        for package in packages:
+            for sub in ("bin", "lib"):
+                folder = os.path.join(base, package, sub)
+                if not os.path.isdir(folder):
+                    continue
+                for name in os.listdir(folder):
+                    if name.lower().endswith(".dll"):
+                        out.append((os.path.join(folder, name), "."))
+    if out:
+        print(f"[build_exe.spec] bundling {len(out)} CUDA/cuDNN DLLs from the nvidia-* wheels")
+    return out
+
+
+binaries = nvidia_dlls()
+
+
 hiddenimports = (
     submodules("backend")
     + submodules("engine")
@@ -83,7 +117,7 @@ excludes = [
 a = Analysis(
     [os.path.join(ROOT, "server_main.py")],
     pathex=[ROOT],
-    binaries=[],
+    binaries=binaries,          # CUDA/cuDNN DLLs when onnxruntime-gpu is in the build venv
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

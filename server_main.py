@@ -76,7 +76,10 @@ def _diagnose() -> int:
     try:
         import onnxruntime as ort
 
-        print("[OK  ] providers: " + ", ".join(ort.get_available_providers()))
+        print(f"[OK  ] onnxruntime {ort.__version__}: " + ", ".join(ort.get_available_providers()))
+        if "CUDAExecutionProvider" not in ort.get_available_providers():
+            print("[note] no CUDA EP in this build - the exe carries the onnxruntime wheel that")
+            print("       was installed in .venv when build_windows.bat ran (onnxruntime-gpu needed)")
     except Exception:                                 # noqa: BLE001
         pass
 
