@@ -28,33 +28,38 @@ Double-click **`build_windows.bat`** in the project folder. First it asks which
 runtimes to ship inside the exe:
 
 ```
- Which runtimes should be shipped inside the exe?
- (ONNX Runtime / ONNX models is always included)
+ Which ONNX runtime should be shipped inside the exe?
 
-   [1] ONNX only                    small  (~330 MB)
-   [2] ONNX + Torch (.pt models)    large  (+2-4 GB, cu124 CUDA build)
-   [3] ONNX + OpenVINO              medium (Intel CPU/iGPU speed-up)
-   [4] ONNX + Torch + OpenVINO      largest
+   [1] onnxruntime            CPU                     (default, ~330 MB)
+   [2] onnxruntime-gpu        CUDA - NVIDIA GPU       (needs an NVIDIA driver on the target)
+   [3] onnxruntime-openvino   Intel CPU/iGPU speed-up (no wheel for Python 3.14)
 
- Choose 1-4 [default 1]:
+ Choose 1-3 [default 1]:
+
+ Ship PyTorch too (.pt models, +2-4 GB)? [y/N]:
 ```
 
 | Choice | What gets frozen | Notes |
 | --- | --- | --- |
-| 1 | onnxruntime (CPU) | `.pt` entries and OpenVINO stay unavailable in the exe |
-| 2 | + torch + ultralytics | step 3 then asks CPU or CUDA 12.x (cu124) torch; the folder grows by 2–4 GB |
-| 3 | onnxruntime-openvino | replaces the plain wheel, `ort_provider=openvino` works on Intel boxes |
-| 4 | both | everything |
+| 1 | `onnxruntime` (CPU) | works everywhere; the `.pt`/OpenVINO entries stay unavailable |
+| 2 | `onnxruntime-gpu[cuda,cudnn]` | CUDA EP for the ONNX models; the cuBLAS/cuDNN DLLs are bundled into `_internal\`, so the target only needs an NVIDIA driver |
+| 3 | `onnxruntime-openvino` | replaces the plain wheel → `ort_provider=openvino` |
+| PyTorch y | + `ultralytics` + `torch` | step 3 then asks CUDA 12.x (cu124) or CPU torch; folder +2–4 GB |
+| PyTorch n | — | torch/ultralytics are uninstalled from `.venv` so they can't leak in |
 
-Not chosen = uninstalled from `.venv` before the build, so a previous choice does
-not leak into the next build. To skip the menu: `build_windows.bat 1` (or 2/3/4).
+Only one ONNX Runtime wheel can exist in `.venv` (they all provide the
+`onnxruntime` module) — the script uninstalls the others before installing the
+chosen one, and verifies `import onnxruntime` afterwards.
+
+No menu: `build_windows.bat <onnx 1-3> <torch y|n>`, e.g.
+`build_windows.bat 2 y` = CUDA ONNX runtime + PyTorch.
 
 Then it prints eight steps:
 
 ```
 [1/8] creating .venv ...
 [2/8] installing the build requirements ...
-[3/8] optional runtimes ...                   (torch / onnxruntime-openvino as chosen)
+[3/8] optional runtimes ...                   (the chosen ONNX wheel + torch)
 [4/8] checking the ONNX model weights ...    (runs scripts\fetch_models.py if missing)
 [5/8] building the web UI ...                (npm ci && npm run build)
 [6/8] building the server executable ...     (build_exe.spec   -> PersianALPR.exe)

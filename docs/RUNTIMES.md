@@ -160,17 +160,17 @@ is not `auto` → `ALPR_PROVIDER` / `ALPR_TORCH_DEVICE` → `data/runtime.json` 
 
 ## 4. In the packaged exe
 
-`build_windows.bat` asks which optional runtimes to ship (ONNX Runtime is always
-included) and installs/uninstalls the wheels in `.venv` accordingly:
+`build_windows.bat` asks two questions — which ONNX Runtime wheel, and whether
+PyTorch goes in too:
 
-| Menu choice | Frozen into the exe |
+| Answer | Frozen into the exe |
 | --- | --- |
-| 1 ONNX only | onnxruntime (CPU) |
-| 2 ONNX + Torch | + torch (CPU or cu124, it asks) + ultralytics → `.pt` models work |
-| 3 ONNX + OpenVINO | onnxruntime-openvino instead of the plain wheel → `ort_provider=openvino` |
-| 4 both | everything (largest) |
+| ONNX 1 | `onnxruntime` (CPU) |
+| ONNX 2 | `onnxruntime-gpu[cuda,cudnn]` → `CUDAExecutionProvider` for the ONNX models |
+| ONNX 3 | `onnxruntime-openvino` → `OpenVINOExecutionProvider` |
+| PyTorch y | + `ultralytics` + `torch` → the `.pt` models and the `*_openvino_model` folders work |
 
-`build_windows.bat 1|2|3|4` skips the menu. PyTorch makes the folder several GB
+`build_windows.bat <onnx 1-3> <torch y|n>` skips the menu. PyTorch makes the folder several GB
 bigger; without it the `.pt` entries stay unavailable in the exe. The CUDA
 provider for ONNX models (`onnxruntime-gpu[cuda,cudnn]`) is still installed by
 hand in `.venv` before the build - see [EXE_WINDOWS.md](EXE_WINDOWS.md) §3.

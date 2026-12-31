@@ -33,38 +33,48 @@ if errorlevel 1 (
     exit /b 1
 )
 
-rem ---- which optional runtimes go into the exe -------------------------------
+rem ---- which runtimes go into the exe ---------------------------------------
+rem  ONNX Runtime is always shipped - choose WHICH build of it, and whether
+rem  PyTorch (.pt models) goes in too.
+set "ONNX_KIND=cpu"
 set "SHIP_TORCH=0"
 set "SHIP_OPENVINO=0"
 set "PICK=%~1"
+set "PICK2=%~2"
 if not "%PICK%"=="" goto :have_pick
 
-echo  Which runtimes should be shipped inside the exe?
-echo  ^(ONNX Runtime / ONNX models is always included^)
+echo  Which ONNX runtime should be shipped inside the exe?
 echo.
-echo    [1] ONNX only                    small  ^(~330 MB^)
-echo    [2] ONNX + Torch (.pt models)    large  ^(+2-4 GB, cu124 CUDA build^)
-echo    [3] ONNX + OpenVINO              medium ^(Intel CPU/iGPU speed-up^)
-echo    [4] ONNX + Torch + OpenVINO      largest
+echo    [1] onnxruntime            CPU                     ^(default, ~330 MB^)
+echo    [2] onnxruntime-gpu        CUDA - NVIDIA GPU       ^(needs an NVIDIA driver on the target^)
+echo    [3] onnxruntime-openvino   Intel CPU/iGPU speed-up ^(no wheel for Python 3.14^)
 echo.
 set "PICK="
-set /p "PICK=Choose 1-4 [default 1]: "
+set /p "PICK=Choose 1-3 [default 1]: "
 if "%PICK%"=="" set "PICK=1"
+echo.
+set "PICK2="
+set /p "PICK2=Ship PyTorch too ^(.pt models, +2-4 GB^)? [y/N]: "
+if "%PICK2%"=="" set "PICK2=n"
 echo.
 
 :have_pick
-if "%PICK%"=="2" set "SHIP_TORCH=1"
-if "%PICK%"=="3" set "SHIP_OPENVINO=1"
-if "%PICK%"=="4" (set "SHIP_TORCH=1" & set "SHIP_OPENVINO=1")
-if not "%PICK%"=="1" if not "%PICK%"=="2" if not "%PICK%"=="3" if not "%PICK%"=="4" (
-    echo ERROR: "%PICK%" is not one of 1-4.
+if "%PICK%"=="2" set "ONNX_KIND=gpu"
+if "%PICK%"=="3" set "ONNX_KIND=openvino"
+if not "%PICK%"=="1" if not "%PICK%"=="2" if not "%PICK%"=="3" (
+    echo ERROR: "%PICK%" is not one of 1-3.
     pause
     exit /b 1
 )
+if /i "%PICK2%"=="y" set "SHIP_TORCH=1"
+if /i "%PICK2%"=="yes" set "SHIP_TORCH=1"
+if /i "%PICK2%"=="1" set "SHIP_TORCH=1"
+if "%ONNX_KIND%"=="openvino" set "SHIP_OPENVINO=1"
 
 set "ALPR_SHIP=onnx"
 if "%SHIP_TORCH%"=="1" set "ALPR_SHIP=onnx,torch"
 if "%SHIP_OPENVINO%"=="1" if "%SHIP_TORCH%"=="1" (set "ALPR_SHIP=onnx,torch,openvino") else (set "ALPR_SHIP=onnx,openvino")
+if "%ONNX_KIND%"=="gpu" if "%SHIP_TORCH%"=="1" (set "ALPR_SHIP=onnx,torch,cuda") else (set "ALPR_SHIP=onnx,cuda")
 echo  shipping: %ALPR_SHIP%
 echo.
 
@@ -110,28 +120,31 @@ if "%SHIP_TORCH%"=="1" (
     "%PY%" -m pip uninstall -y -q torch torchvision ultralytics >nul 2>nul
 )
 
-if "%SHIP_OPENVINO%"=="1" (
+if "%ONNX_KIND%"=="gpu" (
+    echo     installing onnxruntime-gpu ^(CUDA^) ...
+    "%PY%" -m pip uninstall -y -q onnxruntime onnxruntime-openvino onnxruntime-gpu >nul 2>nul
+    "%PY%" -m pip install -q "onnxruntime-gpu[cuda,cudnn]"
+    if errorlevel 1 goto :failed
+) else if "%ONNX_KIND%"=="openvino" (
     echo     installing onnxruntime-openvino ...
     "%PY%" -m pip uninstall -y -q onnxruntime onnxruntime-gpu onnxruntime-openvino >nul 2>nul
     "%PY%" -m pip install -q -r requirements-openvino.txt
     if errorlevel 1 goto :failed
 ) else (
-    echo     OpenVINO: not shipped ^(plain onnxruntime^)
+    echo     installing onnxruntime ^(CPU^) ...
     "%PY%" -m pip uninstall -y -q onnxruntime-openvino onnxruntime-gpu >nul 2>nul
     "%PY%" -m pip install -q -r requirements.txt
 )
+"%PY%" -c "import onnxruntime as o; print('    providers:', ', '.join(o.get_available_providers()))"
+if errorlevel 1 goto :failed
 
 rem  make sure the runtime step really left a working onnxruntime behind
 "%PY%" -c "import onnxruntime" 2>nul
 if errorlevel 1 (
-    echo     onnxruntime is missing after the runtime step - installing requirements.txt ...
-    "%PY%" -m pip install -q -r requirements.txt
-)
-"%PY%" -c "import onnxruntime" 2>nul
-if errorlevel 1 (
-    echo ERROR: onnxruntime does not import in .venv.
-    echo        Fix it with:  .venv\Scripts\python -m pip install -r requirements.txt
-    echo        ^(on Python 3.14+ the OpenVINO EP has no wheel - use Python 3.13^)
+    echo ERROR: onnxruntime does not import in .venv after the runtime step.
+    echo        onnx=gpu      :  .venv\Scripts\python -m pip install "onnxruntime-gpu[cuda,cudnn]"
+    echo        onnx=openvino :  .venv\Scripts\python -m pip install -r requirements-openvino.txt
+    echo        onnx=cpu      :  .venv\Scripts\python -m pip install -r requirements.txt
     goto :failed
 )
 
@@ -182,7 +195,7 @@ echo   DONE - both files are in dist\PersianALPR\
 echo     PersianALPRLauncher.exe   double click this one
 echo     PersianALPR.exe           the server ^(started by the launcher^)
 echo.
-echo   shipped runtimes: %ALPR_SHIP%
+echo   shipped runtimes: %ALPR_SHIP%   ^(onnx wheel: %ONNX_KIND%^)
 echo   data\, snapshots and the models sit next to the exe.
 echo   Copy the whole dist\PersianALPR folder to the target PC;
 echo   no Python is needed there.
